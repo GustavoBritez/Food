@@ -125,6 +125,15 @@ export function FeedView({ store, sections, actions, preview }: Props) {
   // Disponible tanto en Celular, PWA como en PC.
   const [viewMode, setViewMode] = useState<'grid' | 'reels'>('reels');
 
+  useEffect(() => {
+    const view = new URLSearchParams(window.location.search).get('view');
+    if (view === 'grid' || view === 'catalogo') {
+      setViewMode('grid');
+    } else if (view === 'reels') {
+      setViewMode('reels');
+    }
+  }, []);
+
   const scrollerRef = useRef<HTMLDivElement>(null);
   const chipsRef = useRef<HTMLDivElement>(null);
   const desktopGridScrollerRef = useRef<HTMLDivElement>(null);

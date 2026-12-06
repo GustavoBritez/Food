@@ -35,8 +35,7 @@ export default function HomePage({ searchParams }: Props) {
           </div>
 
           <h1 className="text-3xl font-bold tracking-tight sm:text-5xl lg:text-6xl text-ink leading-tight">
-            Tu menú digital.{' '}
-            <span className="text-muted block sm:inline">En 2 minutos.</span>
+            El Cliente, es Tuyo
           </h1>
 
           <p className="mx-auto mt-2 sm:mt-3 max-w-xl text-[14px] sm:text-[16px] leading-relaxed text-muted">
@@ -48,7 +47,7 @@ export default function HomePage({ searchParams }: Props) {
             <Link href="/login" className="btn-primary h-11 px-6 text-[14px] sm:text-[15px]">
               Crear mi menú gratis <ArrowRight className="h-4 w-4" />
             </Link>
-            <Link href="/p/demo" className="btn-secondary h-11 px-5 text-[14px] sm:text-[15px]">
+            <Link href="/p/demo?view=catalogo" className="btn-secondary h-11 px-5 text-[14px] sm:text-[15px]">
               Ver un ejemplo
             </Link>
             <Link
