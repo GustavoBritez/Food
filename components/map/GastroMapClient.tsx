@@ -118,7 +118,7 @@ export function GastroMapClient({ initialMarkers, isAdmin, stores = [] }: Props)
   const centerWorldX = useMemo(() => lngToWorldX(center.lng, zoom), [center.lng, zoom]);
   const centerWorldY = useMemo(() => latToWorldY(center.lat, zoom), [center.lat, zoom]);
 
-  // Calcular mosaicos visibles de calles reales (Carto Voyager con estética cálida Ghibli)
+  // Calcular mosaicos visibles de calles reales (OpenStreetMap público sin API key, con estética cálida Ghibli)
   const visibleTiles = useMemo(() => {
     const numTiles = Math.pow(2, zoom);
     const halfW = viewportSize.w / 2;
@@ -129,18 +129,16 @@ export function GastroMapClient({ initialMarkers, isAdmin, stores = [] }: Props)
     const minTileY = Math.max(0, Math.floor((centerWorldY - halfH) / TILE_SIZE) - 1);
     const maxTileY = Math.min(numTiles - 1, Math.floor((centerWorldY + halfH) / TILE_SIZE) + 1);
 
-    const subdomains = ['a', 'b', 'c', 'd'];
     const tiles: Array<{ key: string; url: string; left: number; top: number }> = [];
 
     for (let tx = minTileX; tx <= maxTileX; tx++) {
       const wrappedX = ((tx % numTiles) + numTiles) % numTiles;
       for (let ty = minTileY; ty <= maxTileY; ty++) {
-        const sub = subdomains[Math.abs(tx + ty) % subdomains.length];
         const left = tx * TILE_SIZE - (centerWorldX - halfW);
         const top = ty * TILE_SIZE - (centerWorldY - halfH);
         tiles.push({
           key: `${zoom}-${tx}-${ty}`,
-          url: `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${zoom}/${wrappedX}/${ty}.png`,
+          url: `https://tile.openstreetmap.org/${zoom}/${wrappedX}/${ty}.png`,
           left,
           top,
         });
@@ -633,7 +631,7 @@ export function GastroMapClient({ initialMarkers, isAdmin, stores = [] }: Props)
 
         {/* Atribución legal OpenStreetMap discreta */}
         <div className="pointer-events-none absolute bottom-1.5 left-3 text-[10px] text-[#3d2c24]/55">
-          © OpenStreetMap · Carto
+          © OpenStreetMap contributors
         </div>
       </div>
     </div>
