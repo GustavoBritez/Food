@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { DEMO_CATEGORIES, DEMO_PRODUCTS, DEMO_STORE } from '@/lib/demo';
+import { isSuperAdminUser } from '@/lib/auth/admin';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { AdminClientWrapper } from './AdminClientWrapper';
 import type { Category, Product, Store } from '@/lib/types';
@@ -94,17 +96,7 @@ export default async function AdminPage({ searchParams }: Props) {
     redirect('/login?next=/admin');
   }
 
-  const superAdminEnv = (
-    process.env.SUPER_ADMIN_EMAIL ||
-    process.env.NEXT_PUBLIC_SUPER_ADMIN_EMAIL ||
-    ''
-  )
-    .trim()
-    .toLowerCase();
-
-  // Si SUPER_ADMIN_EMAIL está configurada, verificamos coincidencia exacta; si no está configurada aún, permitimos al dueño administrar el muro de promos
-  const isSuperAdmin =
-    !superAdminEnv || (user.email ? user.email.trim().toLowerCase() === superAdminEnv : false);
+  const isSuperAdmin = isSuperAdminUser(user);
 
   // 1. Buscar todos los locales del dueño (local principal + sucursales/food trucks)
   const { data: storesData } = await supabase
@@ -114,7 +106,27 @@ export default async function AdminPage({ searchParams }: Props) {
     .order('created_at', { ascending: true });
 
   const stores = (storesData ?? []) as Store[];
-  const mainStore = stores.find((s) => !s.parent_store_id) || stores[0] || null;
+  let mainStore = stores.find((s) => !s.parent_store_id) || stores[0] || null;
+
+  // Auto-migración silenciosa a Freemium: si una tienda principal legada quedó en 'inactive', se habilita gratis
+  if (mainStore && !mainStore.parent_store_id && mainStore.subscription_status === 'inactive') {
+    try {
+      const admin = createAdminClient();
+      const { data: healed } = await admin
+        .from('stores')
+        .update({ subscription_status: 'active', plan_type: 'free', current_period_end: null })
+        .eq('id', mainStore.id)
+        .select('*')
+        .maybeSingle();
+      if (healed) {
+        mainStore = healed as Store;
+        const idx = stores.findIndex((s) => s.id === healed.id);
+        if (idx >= 0) stores[idx] = mainStore;
+      }
+    } catch {
+      /* fallback si aún no hay SUPABASE_SERVICE_ROLE_KEY en local */
+    }
+  }
 
   let categories: Category[] = [];
   let products: Product[] = [];

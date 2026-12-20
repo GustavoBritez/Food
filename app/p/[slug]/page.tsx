@@ -6,6 +6,7 @@ import { cache } from 'react';
 import { Flame } from 'lucide-react';
 import { ClocheIcon } from '@/components/ClocheIcon';
 import { PublicMenu } from '@/components/menu/PublicMenu';
+import { isStorePubliclyActive } from '@/lib/billing/entitlements';
 import { DEMO_CATEGORIES, DEMO_PRODUCTS, DEMO_SLUG, DEMO_STORE, DEMO_BRANCH_SLUG, DEMO_BRANCH_STORE } from '@/lib/demo';
 import { createPublicClient } from '@/lib/supabase/public';
 import type { Category, Product, PublicStore } from '@/lib/types';
@@ -54,32 +55,24 @@ const getMenu = cache(async (slug: string) => {
 
   if (!store) return null;
 
-  // Si es una sucursal o Food Truck, hereda el estado de suscripción de la casa matriz (parent_store_id)
-  let effectiveSubStatus = store.subscription_status;
-  let effectivePeriodEnd = store.current_period_end;
+  // Regla Freemium: el 1er negocio (sin parent_store_id) es gratuito y siempre público.
+  // Los negocios adicionales (sucursales) requieren suscripción paga activa en su casa matriz.
+  let parentStore: Pick<PublicStore, 'id' | 'parent_store_id' | 'subscription_status' | 'current_period_end'> | null =
+    null;
 
   if (store.parent_store_id) {
-    const { data: parentStore } = await supabase
+    const { data: parentData } = await supabase
       .from('stores')
-      .select('subscription_status, current_period_end')
+      .select('id, parent_store_id, subscription_status, current_period_end')
       .eq('id', store.parent_store_id)
       .maybeSingle();
 
-    if (parentStore) {
-      effectiveSubStatus = parentStore.subscription_status || effectiveSubStatus;
-      effectivePeriodEnd = parentStore.current_period_end || effectivePeriodEnd;
-    }
+    parentStore = parentData ?? null;
   }
 
-  // REGLA CRÍTICA DE SEGURIDAD: Validación de Suscripción en Carta Pública
-  const isSubActive =
-    effectiveSubStatus === 'active' || effectiveSubStatus === 'trialing';
-  const isNotExpired =
-    !effectivePeriodEnd || new Date(effectivePeriodEnd).getTime() > Date.now();
-  const hasActiveSubscription = Boolean(isSubActive && isNotExpired);
+  const hasActiveAccess = isStorePubliclyActive(store as PublicStore, parentStore);
 
-  // Si la suscripción no está activa, NO consultamos ni exponemos productos o precios
-  if (!hasActiveSubscription) {
+  if (!hasActiveAccess) {
     return {
       store: store as PublicStore,
       categories: [] as Category[],

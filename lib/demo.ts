@@ -1,4 +1,11 @@
-import type { Category, Product, PromoPost, PublicStore } from './types';
+import type {
+  AdminFeedPost,
+  Category,
+  GastroMapMarker,
+  Product,
+  PromoPost,
+  PublicStore,
+} from './types';
 
 /**
  * Restaurante de prueba que vive en el código (no necesita Supabase).
@@ -190,6 +197,80 @@ export const DEMO_PROMO_POSTS: PromoPost[] = [
     badge_text: 'HAPPY HOUR',
     created_at: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
     expires_at: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
+  },
+];
+
+export const DEMO_MAP_MARKERS: GastroMapMarker[] = [
+  {
+    id: 'demo-marker-1',
+    lat: -34.5889,
+    lng: -58.4305,
+    food_type: 'burger',
+    title: 'Restaurante de Prueba',
+    note: 'Burgers smash y terraza · Palermo Soho',
+    store_id: 'demo-store',
+    store_slug: 'demo',
+    created_at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+  },
+  {
+    id: 'demo-marker-2',
+    lat: -34.5795,
+    lng: -58.4231,
+    food_type: 'ramen',
+    title: 'Rincón Ramen Artesanal',
+    note: 'Caldo cocido 18 hs y gyozas caseras',
+    store_id: null,
+    store_slug: null,
+    created_at: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+  },
+  {
+    id: 'demo-marker-3',
+    lat: -34.5948,
+    lng: -58.4382,
+    food_type: 'pizza',
+    title: 'Food Truck Plaza',
+    note: 'Pizzas a la piedra y pintas tiradas',
+    store_id: 'demo-truck',
+    store_slug: 'demo-truck',
+    created_at: new Date(Date.now() - 1 * 86_400_000).toISOString(),
+  },
+  {
+    id: 'demo-marker-4',
+    lat: -34.5832,
+    lng: -58.4148,
+    food_type: 'coffee',
+    title: 'Café de Especialidad Botánico',
+    note: 'Laminados artesanales y café filtrado',
+    store_id: null,
+    store_slug: null,
+    created_at: new Date().toISOString(),
+  },
+];
+
+export const DEMO_ADMIN_FEED_POSTS: AdminFeedPost[] = [
+  {
+    id: 'demo-feed-1',
+    title: 'El cliente vuelve a ser tuyo',
+    content:
+      'Conectamos bares, restaurantes y food trucks directamente con sus comensales. Sin intermediarios, sin comisiones por pedido y con una experiencia visual minimalista.',
+    image_urls: [
+      'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1080&q=80',
+      'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=1080&q=80',
+      'https://images.unsplash.com/photo-1565123409695-7b5ef63a2efb?auto=format&fit=crop&w=1080&q=80',
+    ],
+    author_label: 'Carta App',
+    created_at: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+  },
+  {
+    id: 'demo-feed-2',
+    title: 'Nuevo Mapa Gastronómico',
+    content:
+      'Recorré los puntos seleccionados en nuestro mapa interactivo y descubrí cartas digitales reales cerca tuyo.',
+    image_urls: [
+      'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=1080&q=80',
+    ],
+    author_label: 'Carta App',
+    created_at: new Date(Date.now() - 86_400_000).toISOString(),
   },
 ];
 

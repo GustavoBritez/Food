@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { InstagramPromoFeed } from '@/components/menu/InstagramPromoFeed';
+import { isStorePubliclyActive } from '@/lib/billing/entitlements';
 import {
   DEMO_BRANCH_STORE,
   DEMO_PRODUCTS,
@@ -66,14 +67,10 @@ export default async function MenuPrincipalPage({ searchParams }: Props) {
         const byId = new Map(allStores.map((s) => [s.id, s]));
         const nowMs = Date.now();
 
-        // Filtrar solo locales con suscripción activa o heredada vigente
+        // Regla Freemium: todos los 1ros negocios gratuitos son visibles + sucursales con plan pago vigente
         const activeStores = allStores.filter((s) => {
           const parent = s.parent_store_id ? byId.get(s.parent_store_id) : null;
-          const status = parent?.subscription_status || s.subscription_status;
-          const periodEnd = parent?.current_period_end || s.current_period_end;
-          const isSubActive = status === 'active' || status === 'trialing';
-          const isNotExpired = !periodEnd || new Date(periodEnd).getTime() > nowMs;
-          return isSubActive && isNotExpired;
+          return isStorePubliclyActive(s, parent, nowMs);
         });
 
         if (activeStores.length > 0) {

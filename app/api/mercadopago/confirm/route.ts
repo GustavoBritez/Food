@@ -1,10 +1,17 @@
 import { NextResponse } from 'next/server';
-import { revalidatePath } from 'next/cache';
-import { getPaymentDetails } from '@/lib/mercadopago';
-import { createClient } from '@/lib/supabase/server';
+import {
+  applyApprovedPaymentAtomically,
+  getPaymentDetails,
+  parseAndValidatePaymentReference,
+  searchLatestApprovedPaymentForStore,
+  validatePaymentFinancialIntegrity,
+} from '@/lib/mercadopago';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { createClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
+
+const MAX_CONFIRM_PAYMENT_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export async function POST(req: Request) {
   try {
@@ -14,216 +21,92 @@ export async function POST(req: Request) {
     } = await supabase.auth.getUser();
 
     if (!user) {
-      return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+      return NextResponse.json({ error: 'No autenticado.' }, { status: 401 });
     }
 
     const body = await req.json().catch(() => ({}));
     const rawPaymentId = body?.paymentId ? String(body.paymentId).trim() : '';
 
-    // 1. Sanitización Anti-Path Traversal: paymentId de Mercado Pago es estrictamente numérico
-    if (rawPaymentId && !/^\d{5,20}$/.test(rawPaymentId)) {
-      return NextResponse.json({ error: 'ID de pago inválido' }, { status: 400 });
+    if (rawPaymentId && !/^\d{4,24}$/.test(rawPaymentId)) {
+      return NextResponse.json({ error: 'ID de comprobante inválido.' }, { status: 400 });
     }
 
     const admin = createAdminClient();
     const { data: store } = await admin
       .from('stores')
-      .select('id, slug, subscription_status, plan_type, mp_payment_id, current_period_end, extra_branches_purchased')
+      .select('id, slug, subscription_status, plan_type, current_period_end, extra_branches_purchased')
       .eq('created_by', user.id)
       .is('parent_store_id', null)
       .maybeSingle();
 
     if (!store) {
-      return NextResponse.json({ error: 'Local no encontrado' }, { status: 404 });
+      return NextResponse.json({ error: 'Negocio no encontrado.' }, { status: 404 });
     }
 
-    let paymentToProcess: any = null;
+    const payment = rawPaymentId
+      ? await getPaymentDetails(rawPaymentId)
+      : await searchLatestApprovedPaymentForStore(store.id);
 
-    if (rawPaymentId) {
-      paymentToProcess = await getPaymentDetails(rawPaymentId);
-    } else {
-      // Buscar tanto referencias mensuales, anuales como de puntos de venta extras de esta tienda específica
-      const token = process.env.MP_ACCESS_TOKEN || process.env.MERCADOPAGO_ACCESS_TOKEN;
-      if (token) {
-        const [resMonthly, resYearly, resExtra] = await Promise.all([
-          fetch(
-            `https://api.mercadopago.com/v1/payments/search?sort=date_created&criteria=desc&limit=3&external_reference=${store.id}::monthly`,
-            { headers: { Authorization: `Bearer ${token}` } }
-          ).then((r) => r.json().catch(() => ({}))),
-          fetch(
-            `https://api.mercadopago.com/v1/payments/search?sort=date_created&criteria=desc&limit=3&external_reference=${store.id}::yearly`,
-            { headers: { Authorization: `Bearer ${token}` } }
-          ).then((r) => r.json().catch(() => ({}))),
-          fetch(
-            `https://api.mercadopago.com/v1/payments/search?sort=date_created&criteria=desc&limit=3&external_reference=${store.id}::extra_branch`,
-            { headers: { Authorization: `Bearer ${token}` } }
-          ).then((r) => r.json().catch(() => ({}))),
-        ]);
-
-        const combined = [
-          ...(resMonthly?.results || []),
-          ...(resYearly?.results || []),
-          ...(resExtra?.results || []),
-        ].filter((p: any) => p.status === 'approved');
-
-        // Ordenar por fecha de aprobación más reciente
-        combined.sort(
-          (a: any, b: any) =>
-            new Date(b.date_approved || b.date_created).getTime() -
-            new Date(a.date_approved || a.date_created).getTime()
-        );
-
-        paymentToProcess = combined[0] || null;
-      }
-    }
-
-    if (!paymentToProcess || paymentToProcess.status !== 'approved') {
+    if (!payment || payment.status !== 'approved') {
       return NextResponse.json({
         updated: false,
-        status: paymentToProcess?.status || 'pending',
+        status: payment?.status ? String(payment.status) : 'pending',
       });
     }
 
-    // 2. Validar que el pago pertenezca ESTRICTAMENTE a este local
-    const matchesStore =
-      paymentToProcess.metadata?.store_id === store.id ||
-      String(paymentToProcess.external_reference || '').startsWith(store.id);
-
-    if (!matchesStore) {
+    const parsedRef = parseAndValidatePaymentReference(payment);
+    if (!parsedRef || parsedRef.storeId !== store.id.toLowerCase()) {
       return NextResponse.json(
-        { error: 'El comprobante de pago no corresponde a este local gastronómico.' },
+        { error: 'El comprobante de pago no pertenece a esta cuenta.' },
         { status: 403 }
       );
     }
 
-    // 3. Validar moneda y antigüedad del pago (Anti-Replay Attack de pagos viejos)
     const approvedDateMs = new Date(
-      paymentToProcess.date_approved || paymentToProcess.date_created || 0
+      String(payment.date_approved || payment.date_created || 0)
     ).getTime();
-    const maxPaymentAgeMs = 7 * 24 * 60 * 60 * 1000; // Máximo 7 días de antigüedad para confirmar manualmente
 
-    if (!approvedDateMs || Date.now() - approvedDateMs > maxPaymentAgeMs) {
+    if (!Number.isFinite(approvedDateMs) || Date.now() - approvedDateMs > MAX_CONFIRM_PAYMENT_AGE_MS) {
       return NextResponse.json({
         updated: false,
         alreadyProcessed: true,
-        error: 'Este pago ya fue procesado anteriormente o ha expirado su ventana de confirmación.',
+        error: 'Este pago ya fue acreditado anteriormente o superó la ventana de confirmación.',
       });
     }
 
-    // 4. Determinar plan y validar monto y moneda
-    let plan: 'monthly' | 'yearly' | 'extra_branch' = 'monthly';
-    if (
-      paymentToProcess.metadata?.plan === 'yearly' ||
-      String(paymentToProcess.external_reference || '').endsWith('::yearly')
-    ) {
-      plan = 'yearly';
-    } else if (
-      paymentToProcess.metadata?.plan === 'extra_branch' ||
-      String(paymentToProcess.external_reference || '').endsWith('::extra_branch')
-    ) {
-      plan = 'extra_branch';
+    const integrity = validatePaymentFinancialIntegrity(payment, parsedRef.plan);
+    if (!integrity.valid) {
+      return NextResponse.json({ error: integrity.reason }, { status: 400 });
     }
 
-    const expectedAmount =
-      plan === 'yearly' ? 500000 : plan === 'extra_branch' ? 25000 : 50000;
-    const currency = paymentToProcess.currency_id || 'ARS';
+    const paymentIdStr = String(payment.id);
+    const payerObj = (payment.payer as Record<string, unknown> | undefined) ?? {};
+    const payerEmail = typeof payerObj.email === 'string' ? payerObj.email : user.email ?? null;
 
-    if (Number(paymentToProcess.transaction_amount) < expectedAmount || currency !== 'ARS') {
-      return NextResponse.json(
-        { error: 'El importe o moneda abonada no coincide con el valor del plan seleccionado.' },
-        { status: 400 }
-      );
-    }
-
-    const paymentIdStr = String(paymentToProcess.id);
-    const eventKey = `mp-payment-${paymentIdStr}-approved`;
-
-    // 5. Candado Atómico en Base de Datos (Evita Race Condition con el Webhook y el Replay Attack)
-    const { error: lockError } = await admin.from('mp_webhook_events').insert({
-      id: eventKey,
-      topic: plan === 'extra_branch' ? 'extra_branch.approved.confirm' : 'payment.approved.confirm',
+    const result = await applyApprovedPaymentAtomically(admin, {
+      paymentId: paymentIdStr,
+      storeId: store.id,
+      plan: parsedRef.plan,
+      amount: integrity.amount,
+      currency: integrity.currency,
+      payerEmail,
+      externalReference: parsedRef.externalReference,
     });
-
-    if (lockError) {
-      // Si el código es 23505 (Unique Violation), el Webhook o una llamada previa ya acreditó este pago
-      if (lockError.code === '23505' || store.mp_payment_id === paymentIdStr) {
-        return NextResponse.json({
-          updated: false,
-          alreadyProcessed: true,
-          subscription_status: store.subscription_status,
-          plan_type: store.plan_type || plan,
-          payment_id: paymentIdStr,
-          current_period_end: store.current_period_end,
-          type: plan,
-        });
-      }
-      throw lockError;
-    }
-
-    // Si es un local o food truck adicional ($25.000 ARS)
-    if (plan === 'extra_branch') {
-      const nextExtra = (store.extra_branches_purchased || 0) + 1;
-      const { error: updateErr } = await admin
-        .from('stores')
-        .update({
-          extra_branches_purchased: nextExtra,
-        })
-        .eq('id', store.id);
-
-      if (updateErr) {
-        await admin.from('mp_webhook_events').delete().eq('id', eventKey);
-        throw updateErr;
-      }
-
-      return NextResponse.json({
-        updated: true,
-        type: 'extra_branch',
-        extra_branches_purchased: nextExtra,
-        payment_id: paymentIdStr,
-      });
-    }
-
-    // 6. Sumar días respetando el saldo de días vigentes que ya tuviera el local
-    const daysToAdd = plan === 'yearly' ? 365 : 30;
-    const currentEndMs = store.current_period_end
-      ? new Date(store.current_period_end).getTime()
-      : 0;
-    const baseTimeMs = Math.max(Date.now(), currentEndMs);
-    const periodEnd = new Date(baseTimeMs + daysToAdd * 86400 * 1000).toISOString();
-
-    const { error: updateErr } = await admin
-      .from('stores')
-      .update({
-        subscription_status: 'active',
-        plan_type: plan,
-        mp_payment_id: paymentIdStr,
-        current_period_end: periodEnd,
-      })
-      .eq('id', store.id);
-
-    if (updateErr) {
-      // Si falló la actualización de la tienda, liberamos el candado para permitir reintento
-      await admin.from('mp_webhook_events').delete().eq('id', eventKey);
-      throw updateErr;
-    }
-
-    try {
-      revalidatePath(`/p/${store.slug}`);
-    } catch {
-      /* noop */
-    }
 
     return NextResponse.json({
-      updated: true,
-      subscription_status: 'active',
-      plan_type: plan,
+      updated: Boolean(result.applied),
+      alreadyProcessed: Boolean(result.already_processed),
+      type: parsedRef.plan,
+      plan_type: result.plan_type ?? parsedRef.plan,
+      subscription_status: result.subscription_status ?? 'active',
+      current_period_end: result.current_period_end ?? store.current_period_end,
+      extra_branches_purchased: result.extra_branches_purchased ?? store.extra_branches_purchased,
       payment_id: paymentIdStr,
-      current_period_end: periodEnd,
     });
   } catch (err: unknown) {
-    console.error('Error confirmando pago:', err);
+    console.error('[MP Confirm] Error:', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Error al confirmar pago' },
+      { error: err instanceof Error ? err.message : 'Error al confirmar el pago.' },
       { status: 500 }
     );
   }

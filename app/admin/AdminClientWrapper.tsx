@@ -25,20 +25,19 @@ export function AdminClientWrapper({
   isSuperAdmin = false,
 }: Props) {
   const [store, setStore] = useState<Store | null>(initialStore);
-  const [stores, setStores] = useState<Store[]>(initialStores || (initialStore ? [initialStore] : []));
+  const [stores, setStores] = useState<Store[]>(
+    initialStores || (initialStore ? [initialStore] : [])
+  );
   const [categories, setCategories] = useState<Category[]>(initialCategories);
 
   if (!store) {
     return (
       <OnboardingStore
         userId={userId}
-        onCreated={(newStore) => {
+        onCreated={(newStore, createdCategories) => {
           setStore(newStore);
           setStores([newStore]);
-          setCategories([
-            { id: 'cat-1', store_id: newStore.id, name: 'Platos', order: 0 },
-            { id: 'cat-2', store_id: newStore.id, name: 'Bebidas', order: 1 },
-          ]);
+          setCategories(createdCategories);
         }}
       />
     );

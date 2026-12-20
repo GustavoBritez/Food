@@ -23,19 +23,19 @@ export default function LoginPage({ searchParams }: Props) {
         </Link>
       </header>
       <div className="flex flex-1 items-center justify-center pb-20">
-        <div className="card w-full max-w-md p-7 sm:p-9">
-          <h1 className="text-[28px] font-semibold tracking-tight">Ingresá a tu panel</h1>
-          <p className="mt-2 text-[15px] text-muted">
-            Te mandamos un link mágico a tu mail. Sin contraseñas.
+        <div className="card w-full max-w-md p-7 sm:p-8">
+          <h1 className="text-2xl font-bold tracking-tight text-ink">Ingresar</h1>
+          <p className="mt-1 text-sm text-muted">
+            Acceso por correo · 1er negocio gratis.
           </p>
           <LoginForm next={next} error={error} />
 
-          <div className="mt-6 border-t border-black/10 pt-4 text-center">
+          <div className="mt-5 border-t border-black/[0.06] pt-4 text-center">
             <Link
               href="/admin?demo=true"
-              className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-emerald-600 hover:text-emerald-700 hover:underline"
+              className="btn-ghost h-8 px-3 text-xs font-semibold text-emerald-700"
             >
-              👀 ¿Querés ver cómo es el panel? Probar Modo Demo
+              Probar Modo Demo
             </Link>
           </div>
         </div>

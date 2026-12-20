@@ -17,8 +17,11 @@ type CookieToSet = {
 export async function middleware(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
 
-  // 1. El webhook de Mercado Pago no usa sesión de usuario ni cookies
-  if (pathname === '/api/mercadopago/webhook') {
+  // 1. Endpoints públicos sin sesión de usuario (ahorra lecturas de Auth en cada visita a cartas)
+  if (
+    pathname === '/api/mercadopago/webhook' ||
+    pathname === '/api/analytics/visit'
+  ) {
     return NextResponse.next();
   }
 

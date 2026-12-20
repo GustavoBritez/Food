@@ -10,11 +10,11 @@ const caveat = Caveat({ subsets: ['latin'], variable: '--font-script', display: 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'),
   title: {
-    default: 'Carta App · Tu menú digital en 2 minutos',
+    default: 'Carta App · El Cliente, es Tuyo',
     template: '%s · Carta App',
   },
   description:
-    'Creá el menú digital de tu bar o restaurante en 2 minutos con Carta App. Tus clientes escanean el QR, le muestran el pedido al mozo o te piden por WhatsApp.',
+    'Tu carta digital directa a la mesa y WhatsApp. Primer negocio gratis y sin comisiones.',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,

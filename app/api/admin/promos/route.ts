@@ -1,47 +1,14 @@
 import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
-import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { extractStoragePathFromUrl } from '@/lib/storage';
+import { requireSuperAdmin } from '@/lib/auth/admin';
 import { normalizeWhatsapp } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
 const BUCKET = 'menus';
 const PROMO_DURATION_DAYS = 15;
-
-/**
- * Verifica que el usuario esté autenticado y sea el Super-Admin autorizado.
- */
-async function verifySuperAdmin() {
-  const supabase = createClient();
-  const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser();
-
-  if (error || !user) {
-    return { authorized: false as const, status: 401, error: 'No autenticado' };
-  }
-
-  const superAdminEnv = (
-    process.env.SUPER_ADMIN_EMAIL ||
-    process.env.NEXT_PUBLIC_SUPER_ADMIN_EMAIL ||
-    ''
-  )
-    .trim()
-    .toLowerCase();
-
-  if (superAdminEnv && user.email?.trim().toLowerCase() !== superAdminEnv) {
-    return {
-      authorized: false as const,
-      status: 403,
-      error: 'Acceso exclusivo para la cuenta Super-Administradora.',
-    };
-  }
-
-  return { authorized: true as const, user };
-}
 
 /**
  * Recolector de Basura (Garbage Collector):
@@ -83,7 +50,7 @@ async function purgeExpiredPromos(admin: ReturnType<typeof createAdminClient>) {
 
 export async function GET() {
   try {
-    const auth = await verifySuperAdmin();
+    const auth = await requireSuperAdmin();
     if (!auth.authorized) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
     }
@@ -127,7 +94,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    const auth = await verifySuperAdmin();
+    const auth = await requireSuperAdmin();
     if (!auth.authorized) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
     }
@@ -225,7 +192,7 @@ export async function POST(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
-    const auth = await verifySuperAdmin();
+    const auth = await requireSuperAdmin();
     if (!auth.authorized) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
     }

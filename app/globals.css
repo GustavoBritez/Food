@@ -17,37 +17,45 @@ body {
 }
 
 @layer components {
+  /* Transición suave tipo fade-out ("facaut") minimalista en todos los botones interactivos */
   .btn {
-    @apply inline-flex select-none items-center justify-center gap-2 rounded-full font-medium tracking-[-0.01em] transition-all duration-150
-      active:scale-[0.96] disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex select-none items-center justify-center gap-2 rounded-full font-medium tracking-[-0.01em]
+      transition-[opacity,background-color,color,transform,box-shadow,filter] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]
+      hover:opacity-90 active:scale-[0.97] active:opacity-75 disabled:pointer-events-none disabled:opacity-40;
   }
   .btn-primary {
-    @apply btn h-11 bg-ink px-5 text-[15px] font-semibold text-white shadow-sm hover:bg-black;
+    @apply btn h-11 bg-ink px-5 text-[14.5px] font-semibold text-white shadow-sm hover:bg-black hover:shadow-md;
   }
   .btn-secondary {
-    @apply btn h-11 bg-canvas px-5 text-[15px] font-medium text-ink ring-1 ring-black/[0.06] hover:bg-black/[0.07];
+    @apply btn h-11 bg-canvas px-5 text-[14.5px] font-medium text-ink ring-1 ring-black/[0.06] hover:bg-black/[0.07];
   }
   .btn-whatsapp {
-    @apply btn h-11 bg-whatsapp px-5 text-[15px] font-semibold text-white shadow-sm hover:brightness-95;
+    @apply btn h-11 bg-whatsapp px-5 text-[14.5px] font-semibold text-white shadow-sm hover:brightness-95;
   }
   .btn-ghost {
     @apply btn h-9 px-3.5 text-sm text-muted hover:bg-canvas hover:text-ink;
   }
   .btn-apple-pill {
-    @apply inline-flex select-none items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-4 py-2 text-[13px] font-semibold text-white backdrop-blur-xl transition-all duration-150 hover:bg-white/[0.14] active:scale-[0.96];
+    @apply inline-flex select-none items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-4 py-2 text-[13px] font-semibold text-white backdrop-blur-xl
+      transition-[opacity,background-color,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]
+      hover:bg-white/[0.15] hover:opacity-95 active:scale-[0.97] active:opacity-75;
   }
   .icon-btn {
-    @apply inline-grid h-9 w-9 place-items-center rounded-full text-muted transition-all duration-150 hover:bg-canvas hover:text-ink active:scale-95 disabled:opacity-40;
+    @apply inline-grid h-9 w-9 place-items-center rounded-full text-muted
+      transition-[opacity,background-color,color,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]
+      hover:bg-canvas hover:text-ink active:scale-95 active:opacity-70 disabled:opacity-40;
   }
   .glass-btn {
-    @apply inline-grid h-9 w-9 place-items-center rounded-full bg-black/40 text-white backdrop-blur-xl ring-1 ring-white/15 transition-all duration-150 hover:bg-black/60 active:scale-95 disabled:opacity-40;
+    @apply inline-grid h-9 w-9 place-items-center rounded-full bg-black/40 text-white backdrop-blur-xl ring-1 ring-white/15
+      transition-[opacity,background-color,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]
+      hover:bg-black/60 active:scale-95 active:opacity-75 disabled:opacity-40;
   }
   .input {
-    @apply h-11 w-full rounded-xl border border-black/10 bg-white px-3.5 text-[15px] text-ink outline-none transition
-      placeholder:text-subtle focus:border-ink/40 focus:ring-4 focus:ring-black/5;
+    @apply h-11 w-full rounded-xl border border-black/10 bg-white px-3.5 text-[15px] text-ink outline-none
+      transition-all duration-200 placeholder:text-subtle focus:border-ink/40 focus:ring-4 focus:ring-black/5;
   }
   .label {
-    @apply mb-1.5 block text-[13px] font-medium text-muted;
+    @apply mb-1.5 block text-[12.5px] font-medium text-muted;
   }
   .card {
     @apply rounded-3xl border border-black/[0.06] bg-white shadow-soft;

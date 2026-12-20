@@ -4,6 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { Flame } from 'lucide-react';
 import { ClocheIcon } from '@/components/ClocheIcon';
+import { isStorePubliclyActive } from '@/lib/billing/entitlements';
 import {
   DEMO_BRANCH_SLUG,
   DEMO_BRANCH_STORE,
@@ -72,28 +73,19 @@ export default async function StorePdfPage({ params }: Params) {
     return notFound();
   }
 
-  // 2. Validar vigencia de suscripción (propia o heredada de casa matriz si es sucursal/food truck)
-  let effectiveSubStatus = store.subscription_status;
-  let effectivePeriodEnd = store.current_period_end;
+  // 2. Regla Freemium: el 1er negocio siempre tiene acceso a su PDF; sucursales requieren plan pago vigente en casa matriz
+  let parentStore: Pick<Store, 'id' | 'parent_store_id' | 'subscription_status' | 'current_period_end'> | null = null;
 
   if (store.parent_store_id) {
-    const { data: parentStore } = await supabase
+    const { data: parentData } = await supabase
       .from('stores')
-      .select('subscription_status, current_period_end')
+      .select('id, parent_store_id, subscription_status, current_period_end')
       .eq('id', store.parent_store_id)
       .maybeSingle();
-
-    if (parentStore) {
-      effectiveSubStatus = parentStore.subscription_status || effectiveSubStatus;
-      effectivePeriodEnd = parentStore.current_period_end || effectivePeriodEnd;
-    }
+    parentStore = parentData ?? null;
   }
 
-  const isSubActive =
-    effectiveSubStatus === 'active' || effectiveSubStatus === 'trialing';
-  const isNotExpired =
-    !effectivePeriodEnd || new Date(effectivePeriodEnd).getTime() > Date.now();
-  const hasActiveSubscription = Boolean(isSubActive && isNotExpired);
+  const hasActiveSubscription = isStorePubliclyActive(store, parentStore);
 
   if (!hasActiveSubscription) {
     return (

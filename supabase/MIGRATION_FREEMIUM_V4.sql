@@ -1,0 +1,462 @@
+-- =============================================================================
+-- CARTA APP · MIGRACIÓN V4: FREEMIUM + SEGURIDAD PAGOS + MAPA GHIBLI + MÉTRICAS + QUÉ HACEMOS
+-- =============================================================================
+-- Ejecutá este script en el SQL Editor de Supabase si ya tenías COMPLETE_SETUP_3 instalado.
+-- Es 100% idempotente (puede correrse múltiples veces sin romper datos existentes).
+-- =============================================================================
+
+-- 1. ACTUALIZACIÓN DE MODELO FREEMIUM EN STORES
+-- El 1er negocio (parent_store_id IS NULL) es 100% gratuito para siempre (plan_type = 'free').
+-- Para agregar negocios/sucursales adicionales se requiere Plan Mensual o Anual activo.
+
+alter table public.stores drop constraint if exists stores_plan_type_check;
+alter table public.stores
+  add constraint stores_plan_type_check
+  check (plan_type is null or plan_type in ('free', 'trial', 'monthly', 'yearly'));
+
+alter table public.stores alter column subscription_status set default 'active';
+alter table public.stores alter column plan_type set default 'free';
+
+-- Migrar locales principales inactivos o con trial vencido al nuevo plan Free activo
+update public.stores
+   set subscription_status = 'active',
+       plan_type = coalesce(plan_type, 'free')
+ where parent_store_id is null
+   and (subscription_status in ('inactive', 'past_due', 'canceled', 'unpaid')
+        or (plan_type = 'trial' and current_period_end is not null and current_period_end <= now()));
+
+-- Ampliar slugs reservados para las nuevas rutas públicas
+alter table public.stores drop constraint if exists stores_slug_not_reserved;
+alter table public.stores add constraint stores_slug_not_reserved
+  check (slug not in (
+    'demo', 'demo-truck', 'admin', 'login', 'api', 'auth', 'p',
+    'menu-principal', 'explorar', 'promos', 'mapa', 'que-hacemos', 'gestionar'
+  ));
+
+-- Permitir múltiples renovaciones sin colisión si mp_payment_id se reasigna (auditoría real vive en billing_payments)
+alter table public.stores drop constraint if exists stores_mp_payment_id_key;
+
+-- 2. FUNCIONES DE SEGURIDAD Y RLS FREEMIUM
+-- El local principal del dueño SIEMPRE está activo para editar su catálogo y subir fotos.
+-- Las sucursales adicionales requieren suscripción paga vigente (monthly o yearly) en la casa matriz.
+
+create or replace function public.current_user_has_active_store()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.stores s
+    where s.created_by = (select auth.uid())
+      and s.parent_store_id is null
+  );
+$$;
+
+create or replace function public.is_store_owner_active(sid uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.stores s
+    left join public.stores p on p.id = s.parent_store_id
+    where s.id = sid
+      and s.created_by = (select auth.uid())
+      and (
+        -- El 1er negocio (casa matriz) es gratis y activo para siempre
+        s.parent_store_id is null
+        or
+        -- Negocios adicionales requieren Plan Mensual o Anual vigente en el negocio principal
+        (
+          p.subscription_status = 'active'
+          and p.plan_type in ('monthly', 'yearly')
+          and (p.current_period_end is null or p.current_period_end > now())
+        )
+      )
+  );
+$$;
+
+-- Trigger Anti-Tampering actualizado a Freemium:
+-- Toda tienda principal creada desde el cliente nace en plan 'free' activa, sin datos de pago falsificables.
+create or replace function public.protect_stores_billing_columns()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  jwt_role text := coalesce(
+    current_setting('request.jwt.claim.role', true),
+    (auth.role())::text,
+    ''
+  );
+begin
+  if jwt_role in ('authenticated', 'anon') then
+    if TG_OP = 'INSERT' then
+      NEW.subscription_status := 'active';
+      NEW.plan_type := case when NEW.parent_store_id is null then 'free' else null end;
+      NEW.trial_end := null;
+      NEW.current_period_end := null;
+      NEW.mp_payment_id := null;
+      NEW.mp_preference_id := null;
+      NEW.mp_merchant_order_id := null;
+      NEW.extra_branches_purchased := 0;
+    elsif TG_OP = 'UPDATE' then
+      if (NEW.subscription_status is distinct from OLD.subscription_status) or
+         (NEW.plan_type is distinct from OLD.plan_type) or
+         (NEW.trial_end is distinct from OLD.trial_end) or
+         (NEW.current_period_end is distinct from OLD.current_period_end) or
+         (NEW.mp_payment_id is distinct from OLD.mp_payment_id) or
+         (NEW.mp_preference_id is distinct from OLD.mp_preference_id) or
+         (NEW.mp_merchant_order_id is distinct from OLD.mp_merchant_order_id) or
+         (NEW.extra_branches_purchased is distinct from OLD.extra_branches_purchased) then
+        raise exception 'Acceso denegado: No está permitido modificar columnas de facturación directamente.';
+      end if;
+    end if;
+  end if;
+  return NEW;
+end;
+$$;
+
+-- Trigger Freemium de límite de negocios:
+-- 1 negocio gratis libre de pagos; para crear el 2º o 3º exige Plan Mensual o Anual activo (+ cupos extra).
+create or replace function public.check_store_branch_limit()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  parent_extra int := 0;
+  parent_owner uuid := null;
+  parent_parent uuid := null;
+  parent_status text := null;
+  parent_plan text := null;
+  parent_period_end timestamptz := null;
+  current_count int := 0;
+  jwt_role text := coalesce(
+    current_setting('request.jwt.claim.role', true),
+    (auth.role())::text,
+    ''
+  );
+begin
+  if NEW.parent_store_id is not null then
+    if TG_OP = 'UPDATE' and NEW.parent_store_id = OLD.parent_store_id then
+      return NEW;
+    end if;
+
+    if NEW.parent_store_id = NEW.id then
+      raise exception 'Operación inválida: Un negocio no puede depender de sí mismo.';
+    end if;
+
+    select coalesce(extra_branches_purchased, 0), created_by, parent_store_id,
+           subscription_status, plan_type, current_period_end
+      into parent_extra, parent_owner, parent_parent,
+           parent_status, parent_plan, parent_period_end
+      from public.stores
+     where id = NEW.parent_store_id;
+
+    if not found then
+      raise exception 'El negocio principal especificado no existe.';
+    end if;
+
+    if parent_parent is not null then
+      raise exception 'No se permite anidar sucursales dentro de otra sucursal.';
+    end if;
+
+    if jwt_role in ('authenticated', 'anon') and (parent_owner is null or parent_owner is distinct from (select auth.uid())) then
+      raise exception 'Acceso denegado: El negocio principal no pertenece a tu cuenta.';
+    end if;
+
+    -- Regla Freemium: solo planes pagos vigentes pueden agregar negocios adicionales
+    if jwt_role in ('authenticated', 'anon') then
+      if parent_status <> 'active'
+         or coalesce(parent_plan, 'free') not in ('monthly', 'yearly')
+         or (parent_period_end is not null and parent_period_end <= now()) then
+        raise exception 'Tu primer negocio es gratuito. Para sumar más negocios activá el Plan Mensual o Anual.';
+      end if;
+    end if;
+
+    select count(*)
+      into current_count
+      from public.stores
+     where parent_store_id = NEW.parent_store_id;
+
+    if current_count >= (2 + parent_extra) then
+      raise exception 'Límite de negocios alcanzado (% de % adicionales). Adquirí un cupo extra ($25.000 ARS) para continuar.', current_count, (2 + parent_extra);
+    end if;
+  end if;
+  return NEW;
+end;
+$$;
+
+-- Asegurar que anon también pueda leer plan_type para validar vigencia de sucursales en SSR/ISR
+grant select (
+  id, name, slug, whatsapp, logo_url, cover_url, tagline,
+  location, category_tag,
+  accent_color, layout, theme, bg_color, button_style,
+  theme_config, subscription_status, plan_type, current_period_end,
+  parent_store_id
+) on table public.stores to anon;
+
+-- 3. LIBRO MAYOR DE PAGOS MERCADO PAGO + TRANSACCIONES ATÓMICAS (ACID)
+create table if not exists public.billing_payments (
+  payment_id          text primary key,
+  store_id            uuid not null references public.stores(id) on delete cascade,
+  plan_type           text not null check (plan_type in ('monthly', 'yearly', 'extra_branch')),
+  status              text not null check (status in ('approved', 'refunded', 'charged_back')),
+  amount              numeric(12, 2) not null check (amount >= 0),
+  currency            text not null default 'ARS',
+  payer_email         text,
+  external_reference  text,
+  processed_at        timestamptz not null default now(),
+  revoked_at          timestamptz
+);
+
+create index if not exists billing_payments_store_id_idx on public.billing_payments (store_id, processed_at desc);
+
+alter table public.billing_payments enable row level security;
+revoke all on table public.billing_payments from anon, authenticated;
+grant all on table public.billing_payments to service_role;
+
+-- RPC Atómica: Acredita un pago aprobado de Mercado Pago con bloqueo de fila (FOR UPDATE) e idempotencia total
+create or replace function public.apply_approved_mp_payment(
+  p_payment_id text,
+  p_store_id uuid,
+  p_plan text,
+  p_amount numeric,
+  p_currency text,
+  p_payer_email text default null,
+  p_external_ref text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_store public.stores%rowtype;
+  v_event_key text := 'mp-payment-' || p_payment_id || '-approved';
+  v_days int;
+  v_base_time timestamptz;
+  v_new_period_end timestamptz;
+  v_next_extra int;
+begin
+  if p_plan not in ('monthly', 'yearly', 'extra_branch') then
+    raise exception 'Plan inválido: %', p_plan;
+  end if;
+
+  -- Bloquear fila del negocio principal para evitar race conditions entre Webhook y Confirm
+  select * into v_store
+    from public.stores
+   where id = p_store_id
+   for update;
+
+  if not found then
+    return jsonb_build_object('applied', false, 'reason', 'store_not_found');
+  end if;
+
+  -- Idempotencia estricta sobre billing_payments y mp_webhook_events
+  if exists (select 1 from public.billing_payments where payment_id = p_payment_id)
+     or exists (select 1 from public.mp_webhook_events where id = v_event_key) then
+    return jsonb_build_object(
+      'applied', false,
+      'already_processed', true,
+      'slug', v_store.slug,
+      'subscription_status', v_store.subscription_status,
+      'plan_type', v_store.plan_type,
+      'current_period_end', v_store.current_period_end,
+      'extra_branches_purchased', v_store.extra_branches_purchased
+    );
+  end if;
+
+  insert into public.mp_webhook_events (id, topic)
+  values (v_event_key, 'payment.approved.' || p_plan)
+  on conflict (id) do nothing;
+
+  insert into public.billing_payments (
+    payment_id, store_id, plan_type, status, amount, currency, payer_email, external_reference
+  ) values (
+    p_payment_id, p_store_id, p_plan, 'approved', p_amount, p_currency, p_payer_email, p_external_ref
+  );
+
+  if p_plan = 'extra_branch' then
+    v_next_extra := coalesce(v_store.extra_branches_purchased, 0) + 1;
+    update public.stores
+       set extra_branches_purchased = v_next_extra
+     where id = p_store_id;
+
+    return jsonb_build_object(
+      'applied', true,
+      'plan_type', 'extra_branch',
+      'slug', v_store.slug,
+      'extra_branches_purchased', v_next_extra
+    );
+  end if;
+
+  v_days := case when p_plan = 'yearly' then 365 else 30 end;
+  v_base_time := greatest(now(), coalesce(v_store.current_period_end, now()));
+  v_new_period_end := v_base_time + make_interval(days => v_days);
+
+  update public.stores
+     set subscription_status = 'active',
+         plan_type = p_plan,
+         mp_payment_id = p_payment_id,
+         current_period_end = v_new_period_end
+   where id = p_store_id;
+
+  return jsonb_build_object(
+    'applied', true,
+    'slug', v_store.slug,
+    'subscription_status', 'active',
+    'plan_type', p_plan,
+    'current_period_end', v_new_period_end,
+    'extra_branches_purchased', v_store.extra_branches_purchased
+  );
+end;
+$$;
+
+-- RPC Atómica: Revoca un pago reembolsado o contracargado (vuelve a Freemium sin romper el 1er negocio gratuito)
+create or replace function public.revoke_mp_payment(
+  p_payment_id text,
+  p_store_id uuid,
+  p_plan text,
+  p_reason text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_store public.stores%rowtype;
+  v_event_key text := 'mp-payment-' || p_payment_id || '-' || p_reason;
+begin
+  select * into v_store
+    from public.stores
+   where id = p_store_id
+   for update;
+
+  if not found then
+    return jsonb_build_object('revoked', false, 'reason', 'store_not_found');
+  end if;
+
+  if exists (select 1 from public.mp_webhook_events where id = v_event_key) then
+    return jsonb_build_object('revoked', false, 'already_processed', true, 'slug', v_store.slug);
+  end if;
+
+  insert into public.mp_webhook_events (id, topic)
+  values (v_event_key, 'payment.' || p_reason);
+
+  update public.billing_payments
+     set status = case when p_reason = 'charged_back' then 'charged_back' else 'refunded' end,
+         revoked_at = now()
+   where payment_id = p_payment_id;
+
+  if p_plan = 'extra_branch' then
+    update public.stores
+       set extra_branches_purchased = greatest(0, coalesce(extra_branches_purchased, 0) - 1)
+     where id = p_store_id;
+  else
+    -- En Freemium el 1er negocio vuelve a plan 'free' activo; las sucursales adicionales se pausan automáticamente
+    update public.stores
+       set subscription_status = 'active',
+           plan_type = 'free',
+           current_period_end = null
+     where id = p_store_id
+       and (mp_payment_id = p_payment_id or mp_payment_id is null);
+  end if;
+
+  return jsonb_build_object('revoked', true, 'slug', v_store.slug);
+end;
+$$;
+
+revoke all on function public.apply_approved_mp_payment(text, uuid, text, numeric, text, text, text) from public, anon, authenticated;
+grant execute on function public.apply_approved_mp_payment(text, uuid, text, numeric, text, text, text) to service_role;
+
+revoke all on function public.revoke_mp_payment(text, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.revoke_mp_payment(text, uuid, text, text) to service_role;
+
+-- 4. ANALÍTICAS DE TRÁFICO POR NEGOCIO / SUCURSAL, DÍA Y ZONA HORARIA
+create table if not exists public.store_visits (
+  id            uuid primary key default gen_random_uuid(),
+  store_id      uuid not null references public.stores(id) on delete cascade,
+  visited_at    timestamptz not null default now(),
+  timezone      text not null default 'America/Argentina/Buenos_Aires' check (char_length(timezone) between 2 and 64),
+  local_date    date not null default current_date,
+  local_hour    smallint not null check (local_hour between 0 and 23),
+  visitor_hash  text not null check (char_length(visitor_hash) between 8 and 128)
+);
+
+create index if not exists store_visits_store_date_idx on public.store_visits (store_id, local_date desc);
+create index if not exists store_visits_visited_at_idx on public.store_visits (visited_at desc);
+create index if not exists store_visits_store_hour_idx on public.store_visits (store_id, local_hour);
+
+alter table public.store_visits enable row level security;
+revoke all on table public.store_visits from anon, authenticated;
+grant all on table public.store_visits to service_role;
+
+-- 5. MAPA GASTRONÓMICO (MARCADORES DE COMIDA ESTILO GHIBLI - SOLO ADMIN CREA/BORRA)
+create table if not exists public.gastro_map_markers (
+  id          uuid primary key default gen_random_uuid(),
+  lat         double precision not null check (lat between -90 and 90),
+  lng         double precision not null check (lng between -180 and 180),
+  food_type   text not null check (food_type in (
+    'ramen', 'burger', 'pizza', 'sushi', 'beer', 'coffee', 'cake', 'onigiri', 'taco', 'salad'
+  )),
+  title       text not null check (char_length(title) between 1 and 80),
+  note        text check (note is null or char_length(note) <= 220),
+  store_id    uuid references public.stores(id) on delete set null,
+  store_slug  text,
+  created_by  uuid references auth.users(id) on delete set null,
+  created_at  timestamptz not null default now()
+);
+
+create index if not exists gastro_map_markers_coords_idx on public.gastro_map_markers (lat, lng);
+
+alter table public.gastro_map_markers enable row level security;
+revoke all on table public.gastro_map_markers from anon, authenticated;
+grant select on table public.gastro_map_markers to anon, authenticated, service_role;
+grant all on table public.gastro_map_markers to service_role;
+
+drop policy if exists "gastro_map_markers: lectura publica" on public.gastro_map_markers;
+create policy "gastro_map_markers: lectura publica" on public.gastro_map_markers
+  for select to anon, authenticated
+  using (true);
+
+-- 6. FEED "¿QUÉ HACEMOS?" (PUBLICACIONES DEL ADMINISTRADOR HASTA 3 FOTOS)
+create or replace function public.all_https_urls(urls text[])
+returns boolean
+language sql
+immutable
+as $$
+  select coalesce(bool_and(u ~ '^https://[^\s]+$' and char_length(u) <= 500), true)
+  from unnest(urls) as u;
+$$;
+
+create table if not exists public.admin_feed_posts (
+  id            uuid primary key default gen_random_uuid(),
+  title         text check (title is null or char_length(title) <= 120),
+  content       text not null check (char_length(content) between 1 and 1500),
+  image_urls    text[] not null default '{}' check (cardinality(image_urls) <= 3 and public.all_https_urls(image_urls)),
+  storage_paths text[] not null default '{}' check (cardinality(storage_paths) <= 3),
+  author_label  text not null default 'Carta App' check (char_length(author_label) between 1 and 60),
+  created_by    uuid references auth.users(id) on delete set null,
+  created_at    timestamptz not null default now()
+);
+
+create index if not exists admin_feed_posts_created_at_idx on public.admin_feed_posts (created_at desc);
+
+alter table public.admin_feed_posts enable row level security;
+revoke all on table public.admin_feed_posts from anon, authenticated;
+grant select on table public.admin_feed_posts to anon, authenticated, service_role;
+grant all on table public.admin_feed_posts to service_role;
+
+drop policy if exists "admin_feed_posts: lectura publica" on public.admin_feed_posts;
+create policy "admin_feed_posts: lectura publica" on public.admin_feed_posts
+  for select to anon, authenticated
+  using (true);

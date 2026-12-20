@@ -3,12 +3,20 @@
 import { useCallback, useMemo, useState, type CSSProperties } from 'react';
 import { HandPlatter, Minus, Plus, Trash2 } from 'lucide-react';
 import { Sheet } from '@/components/ui/Sheet';
+import { MenuVisitTracker } from '@/components/analytics/MenuVisitTracker';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
+import { DishFiltersSheet } from './DishFiltersSheet';
 import { FeedView } from './FeedView';
 import { ListView } from './ListView';
 import { EditorialView } from './EditorialView';
 import { MainMenuFloatingButton } from './MainMenuFloatingButton';
 import { useCart } from './useCart';
+import {
+  applyDishFiltersToSections,
+  countActiveDishFilters,
+  INITIAL_DISH_FILTERS,
+  type DishFilterState,
+} from '@/lib/menu/filterDishes';
 import type { Category, Product, PublicStore } from '@/lib/types';
 import { buildOrderMessage, orderCount, orderTotal, whatsappUrl, type OrderLine } from '@/lib/order';
 import { cn, DEFAULT_ACCENT, formatPrice, HEX_REGEX, readableTextColor } from '@/lib/utils';
@@ -65,6 +73,13 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
   const { items, add, clear } = useCart(preview ? null : `cartaapp:cart:${store.slug}`);
   const [waiterOpen, setWaiterOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
+  const [dishFilters, setDishFilters] = useState<DishFilterState>(INITIAL_DISH_FILTERS);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const activeFiltersCount = useMemo(
+    () => countActiveDishFilters(dishFilters),
+    [dishFilters]
+  );
 
   const accent = HEX_REGEX.test(store.accent_color ?? '') ? store.accent_color : DEFAULT_ACCENT;
 
@@ -81,17 +96,8 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
   const textColor = isDark ? '#ffffff' : '#111827';
 
   const sections = useMemo<MenuSection[]>(
-    () =>
-      [...categories]
-        .sort((a, b) => a.order - b.order)
-        .map((category) => ({
-          category,
-          products: products
-            .filter((p) => p.available && p.category_id === category.id)
-            .sort((a, b) => a.order - b.order),
-        }))
-        .filter((s) => s.products.length > 0),
-    [categories, products]
+    () => applyDishFiltersToSections(categories, products, dishFilters),
+    [categories, products, dishFilters]
   );
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
@@ -181,17 +187,44 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
           preview ? 'max-w-[480px]' : ''
         )}
       >
-        {(() => {
-          const ActiveView = LAYOUT_STRATEGIES[store.layout] ?? FeedView;
-          return <ActiveView store={store} sections={sections} actions={actions} preview={preview} />;
-        })()}
+        <MenuVisitTracker storeId={store.id} preview={preview} />
 
-        {/* Botón inferior hacia el Menú Principal estilo Instagram (/menu-principal) */}
+        {sections.length === 0 && activeFiltersCount > 0 ? (
+          <div className="flex min-h-dvh flex-col items-center justify-center gap-3 px-6 text-center">
+            <p className="text-sm font-medium opacity-75">Sin platos con los filtros elegidos.</p>
+            <button
+              type="button"
+              onClick={() => setDishFilters(INITIAL_DISH_FILTERS)}
+              className="btn-primary h-9 px-4 text-xs"
+            >
+              Limpiar filtros
+            </button>
+          </div>
+        ) : (
+          (() => {
+            const ActiveView = LAYOUT_STRATEGIES[store.layout] ?? FeedView;
+            return <ActiveView store={store} sections={sections} actions={actions} preview={preview} />;
+          })()
+        )}
+
+        {/* Barra inferior flotante: Filtros de platos + Explorar (/menu-principal) */}
         <MainMenuFloatingButton
           storeSlug={store.slug}
           hasCartItems={count > 0}
           preview={preview}
+          activeFiltersCount={activeFiltersCount}
+          onOpenFilters={() => setFiltersOpen(true)}
         />
+
+        {!preview && (
+          <DishFiltersSheet
+            open={filtersOpen}
+            onClose={() => setFiltersOpen(false)}
+            products={products}
+            filters={dishFilters}
+            onChange={setDishFilters}
+          />
+        )}
 
         {/* Modal / Sheet del Carrito */}
         <Sheet open={cartOpen} onClose={() => setCartOpen(false)} title="Tu pedido" {...sheetProps}>

@@ -4,84 +4,114 @@ import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Code2,
   Loader2,
+  Mail,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import type { Store, SubscriptionStatus } from '@/lib/types';
-import { MERCADOPAGO_PLANS, TRIAL_CONFIG, type PlanId } from '@/lib/mercadopago';
+import { WhatsAppIcon } from '@/components/WhatsAppIcon';
+import {
+  canAccessCustomIntegrations,
+  getEffectivePlanTier,
+  getStoreAllowance,
+} from '@/lib/billing/entitlements';
+import { MERCADOPAGO_PLANS, type PlanId } from '@/lib/mercadopago';
+import { whatsappUrl } from '@/lib/order';
+import type { Store } from '@/lib/types';
 
 type Props = {
   store: Store;
+  branchesCount?: number;
 };
 
-export function SubscriptionBanner({ store }: Props) {
-  const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
-  const [activatingTrial, setActivatingTrial] = useState(false);
+const DEV_WHATSAPP =
+  process.env.NEXT_PUBLIC_DEV_CONTACT_WHATSAPP || '5491128989237';
+const DEV_EMAIL =
+  process.env.NEXT_PUBLIC_DEV_CONTACT_EMAIL || 'desarrollo@cartaapp.com';
+
+export function SubscriptionBanner({ store, branchesCount = 0 }: Props) {
+  const [loadingPlan, setLoadingPlan] = useState<PlanId | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [checkingPayment, setCheckingPayment] = useState(false);
-  const [showPlansModal, setShowPlansModal] = useState(false);
+  const [showPlans, setShowPlans] = useState(false);
+  const [showDevMenu, setShowDevMenu] = useState(false);
 
   const isDemo = store.id === 'demo-store';
-  const status = isDemo ? 'active' : store.subscription_status || 'inactive';
+  const tier = isDemo ? 'yearly' : getEffectivePlanTier(store);
+  const allowance = getStoreAllowance(store, branchesCount);
+  const hasDevIntegrations = isDemo || canAccessCustomIntegrations(store);
 
-  // Mitigación y sincronización en vivo al volver de Mercado Pago Checkout Pro
+  // Confirmación automática con reintento al regresar de Mercado Pago Checkout Pro
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isDemo) return;
     const params = new URLSearchParams(window.location.search);
     const billingParam = params.get('billing');
     const statusParam = params.get('status') || params.get('collection_status');
     const paymentId = params.get('payment_id') || params.get('collection_id');
-    const isExtraReturn = billingParam === 'extra_branch_success';
 
-    if (
-      isExtraReturn ||
-      ((billingParam === 'success' || statusParam === 'approved' || paymentId) &&
-      status !== 'active')
-    ) {
-      setCheckingPayment(true);
-      fetch('/api/mercadopago/confirm', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentId }),
-      })
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.updated) {
-            window.location.href = isExtraReturn ? '/admin?extra_confirmed=1' : '/admin?confirmed=1';
-          } else {
-            setTimeout(() => {
-              window.location.href = '/admin';
-            }, 2500);
-          }
-        })
-        .catch(() => {
-          setTimeout(() => {
-            window.location.href = '/admin';
-          }, 2500);
+    const isReturnFromMp =
+      billingParam === 'success' ||
+      billingParam === 'extra_branch_success' ||
+      statusParam === 'approved' ||
+      Boolean(paymentId);
+
+    if (!isReturnFromMp) return;
+
+    let cancelled = false;
+    setCheckingPayment(true);
+
+    async function confirmWithRetry(attempt = 1) {
+      try {
+        const res = await fetch('/api/mercadopago/confirm', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paymentId }),
         });
-    }
-  }, [status]);
+        const data = await res.json().catch(() => ({}));
 
-  // Formato de fechas
+        if (cancelled) return;
+
+        if (data.updated || data.alreadyProcessed) {
+          const target =
+            billingParam === 'extra_branch_success'
+              ? '/admin?extra_confirmed=1'
+              : '/admin?confirmed=1';
+          window.location.replace(target);
+          return;
+        }
+
+        // Si Mercado Pago aún está indexando el pago en /payments/search, reintentamos hasta 2 veces
+        if (attempt < 3) {
+          setTimeout(() => confirmWithRetry(attempt + 1), 2200);
+          return;
+        }
+
+        window.location.replace('/admin');
+      } catch {
+        if (!cancelled) {
+          setTimeout(() => window.location.replace('/admin'), 2000);
+        }
+      }
+    }
+
+    confirmWithRetry(1);
+    return () => {
+      cancelled = true;
+    };
+  }, [isDemo]);
+
   const periodEndFormatted = store.current_period_end
     ? new Intl.DateTimeFormat('es-AR', {
         day: 'numeric',
-        month: 'long',
+        month: 'short',
         year: 'numeric',
       }).format(new Date(store.current_period_end))
     : null;
 
-  // Cálculo de días restantes de prueba
-  const trialDaysRemaining = store.trial_end
-    ? Math.max(0, Math.ceil((new Date(store.trial_end).getTime() - Date.now()) / (1000 * 60 * 60 * 24)))
-    : null;
-
-  // Manejo de checkout con Mercado Pago
-  async function handleMercadoPagoCheckout(plan: PlanId) {
+  async function handleCheckout(plan: PlanId) {
     setLoadingPlan(plan);
     setErrorMsg(null);
     try {
@@ -90,471 +120,235 @@ export function SubscriptionBanner({ store }: Props) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ plan }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || 'Error al iniciar checkout con Mercado Pago');
+        throw new Error(data.error || 'No se pudo conectar con Mercado Pago.');
       }
       if (data.url) {
         window.location.href = data.url;
       }
     } catch (err: unknown) {
-      console.error(err);
-      setErrorMsg(err instanceof Error ? err.message : 'Error inesperado');
+      setErrorMsg(err instanceof Error ? err.message : 'Error inesperado.');
       setLoadingPlan(null);
     }
   }
 
-  // Manejo de activación del mes gratis
-  async function handleActivateTrial() {
-    setActivatingTrial(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetch('/api/mercadopago/trial', {
-        method: 'POST',
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Error al activar mes gratuito');
-      }
-      window.location.href = '/admin?trial=activated';
-    } catch (err: unknown) {
-      console.error(err);
-      setErrorMsg(err instanceof Error ? err.message : 'Error al activar prueba gratuita');
-      setActivatingTrial(false);
-    }
-  }
-
-  // Estado de confirmación de pago al volver de Mercado Pago
   if (checkingPayment) {
     return (
-      <div className="flex items-center gap-3.5 rounded-2xl border border-sky-500/30 bg-sky-500/10 p-5 text-sky-950 shadow-sm animate-pulse">
-        <Loader2 className="h-6 w-6 animate-spin text-[#009ee3] shrink-0" />
-        <div>
-          <p className="text-sm font-bold text-sky-950">¡Pago recibido! Confirmando con Mercado Pago...</p>
-          <p className="text-xs text-sky-800 mt-0.5">
-            Mercado Pago procesó tu pago con éxito. Estamos activando tu local en unos segundos.
-          </p>
-        </div>
+      <div className="flex items-center gap-3 rounded-2xl border border-sky-500/25 bg-sky-500/[0.07] px-4 py-3.5 text-sky-950 animate-fade-in">
+        <Loader2 className="h-4 w-4 animate-spin text-[#009ee3] shrink-0" />
+        <p className="text-xs sm:text-sm font-semibold">Confirmando pago con Mercado Pago...</p>
       </div>
     );
   }
 
-  // A. MODO DEMO
-  if (isDemo) {
-    return (
-      <div className="flex items-center justify-between rounded-2xl border border-emerald-500/20 bg-emerald-500/5 px-4 py-3 text-xs text-emerald-800 sm:text-sm">
-        <div className="flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-emerald-600 shrink-0" />
-          <span className="font-semibold">Modo Demostración Activo:</span>
-          <span>Suscripción simulada como activa ($50.000 ARS/mes).</span>
-        </div>
-        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-medium text-emerald-700 text-[11px]">
-          Demo
-        </span>
-      </div>
-    );
-  }
+  const devWhatsappHref = whatsappUrl(
+    DEV_WHATSAPP,
+    `Hola equipo de desarrollo de Carta App! Soy cliente del Plan Anual (${store.name} - /p/${store.slug}) y quiero consultar por una integración personalizada.`
+  );
+  const devMailHref = `mailto:${DEV_EMAIL}?subject=${encodeURIComponent(
+    `Integración personalizada · ${store.name}`
+  )}`;
 
-  // B. PRIMER MES GRATIS ACTIVO (TRIAL)
-  if (status === 'trialing') {
-    return (
-      <div className="space-y-4">
-        <div className="flex flex-col gap-3 rounded-3xl border border-amber-300 bg-gradient-to-r from-amber-50 to-orange-50/40 p-5 text-neutral-800 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3.5">
-            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-amber-500/10 text-amber-600">
-              <Sparkles className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[15px] font-bold text-neutral-900">Primer Mes Gratuito en Curso</span>
-                <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-                  {trialDaysRemaining !== null ? `${trialDaysRemaining} días restantes` : 'Prueba activa'}
-                </span>
-              </div>
-              <p className="mt-1 text-xs text-neutral-600 leading-relaxed">
-                Estás disfrutando de tu período de prueba sin cargo. Tu carta está 100% activa para recibir pedidos.
-                {periodEndFormatted && (
-                  <span className="font-medium text-neutral-800"> Válido hasta el {periodEndFormatted}.</span>
-                )}
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowPlansModal(!showPlansModal)}
-            className="inline-flex items-center justify-center gap-2 rounded-full bg-neutral-900 px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-black active:scale-95 shrink-0"
+  return (
+    <div className="space-y-3">
+      {/* Barra minimalista de estado Freemium / Premium */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/[0.06] bg-white px-4 py-3 shadow-soft">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+              tier === 'yearly'
+                ? 'bg-emerald-500/10 text-emerald-700'
+                : tier === 'monthly'
+                ? 'bg-blue-500/10 text-blue-700'
+                : 'bg-canvas text-ink'
+            }`}
           >
-            <span>{showPlansModal ? 'Ocultar planes' : 'Elegir plan para continuar'}</span>
-            {showPlansModal ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-          </button>
+            {tier === 'yearly' ? (
+              <>
+                <ShieldCheck className="h-3.5 w-3.5" /> Plan Anual
+              </>
+            ) : tier === 'monthly' ? (
+              <>
+                <Sparkles className="h-3.5 w-3.5" /> Plan Mensual
+              </>
+            ) : (
+              <>Plan Free · 1 negocio gratis</>
+            )}
+          </span>
+
+          <span className="text-xs text-muted">
+            {isDemo
+              ? 'Modo Demo · Todas las funciones activas'
+              : tier === 'free'
+              ? 'Todas las cartas desbloqueadas'
+              : `Hasta ${allowance.maxTotalStores} negocios${
+                  periodEndFormatted ? ` · Vigente al ${periodEndFormatted}` : ''
+                }`}
+          </span>
         </div>
 
-        {/* Tarjetas de planes desplegables mientras está en trial */}
-        {showPlansModal && renderPlanCards(status)}
-      </div>
-    );
-  }
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Beneficio exclusivo Plan Anual: Contacto directo con Desarrollo */}
+          {hasDevIntegrations && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowDevMenu((v) => !v)}
+                className="btn h-8 bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700"
+              >
+                <Code2 className="h-3.5 w-3.5" />
+                <span>Integraciones a medida</span>
+              </button>
 
-  // C. SUSCRIPCIÓN ACTIVA VÍA MERCADO PAGO
-  if (status === 'active') {
-    const isYearly = store.plan_type === 'yearly';
-
-    return (
-      <div className="space-y-4">
-        <div className="flex flex-col gap-3 rounded-3xl border border-emerald-500/20 bg-emerald-500/[0.04] p-5 text-xs text-neutral-800 sm:flex-row sm:items-center sm:justify-between sm:text-sm shadow-xs">
-          <div className="flex items-start gap-3.5 sm:items-center">
-            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-emerald-500/10 text-emerald-600">
-              <CheckCircle2 className="h-6 w-6" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-[15px] text-ink">
-                  Plan Carta App Pro {isYearly ? '(Anual)' : '(Mensual)'}
-                </span>
-                <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
-                  {isYearly ? '$500.000 ARS / año · Activo (Plan Máximo)' : '$50.000 ARS / mes · Activo'}
-                </span>
-              </div>
-              {periodEndFormatted && (
-                <p className="mt-1 text-xs text-neutral-500">
-                  Período vigente hasta: <span className="font-semibold text-neutral-800">{periodEndFormatted}</span>
-                </p>
+              {showDevMenu && (
+                <div className="absolute right-0 top-10 z-40 w-60 rounded-2xl border border-black/10 bg-white p-2 shadow-xl animate-fade-in">
+                  <p className="px-2.5 py-1 text-[11px] font-medium text-muted">
+                    Equipo de Desarrollo (Exclusivo Anual)
+                  </p>
+                  <a
+                    href={devWhatsappHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setShowDevMenu(false)}
+                    className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-ink transition hover:bg-canvas"
+                  >
+                    <WhatsAppIcon className="h-4 w-4 text-whatsapp" />
+                    <span>WhatsApp Desarrollo</span>
+                  </a>
+                  <a
+                    href={devMailHref}
+                    onClick={() => setShowDevMenu(false)}
+                    className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-ink transition hover:bg-canvas"
+                  >
+                    <Mail className="h-4 w-4 text-muted" />
+                    <span>Email Corporativo</span>
+                  </a>
+                </div>
               )}
             </div>
-          </div>
+          )}
 
-          {isYearly ? (
-            <div className="inline-flex items-center gap-1.5 self-start rounded-full bg-emerald-500/10 border border-emerald-500/20 px-3.5 py-2 text-xs font-semibold text-emerald-800 sm:self-auto">
-              <ShieldCheck className="h-4 w-4 text-emerald-600" />
-              <span>Plan Máximo Activo</span>
-            </div>
-          ) : (
+          {/* Botón para expandir planes si es Free o Mensual */}
+          {!isDemo && tier !== 'yearly' && (
             <button
               type="button"
-              onClick={() => setShowPlansModal(!showPlansModal)}
-              className="inline-flex items-center justify-center gap-1.5 self-start rounded-full bg-[#1a73e8] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[#1557b0] active:scale-95 sm:self-auto"
+              onClick={() => setShowPlans((v) => !v)}
+              className="btn-secondary h-8 px-3.5 text-xs font-semibold"
             >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>{showPlansModal ? 'Cerrar opción anual' : 'Mejorar a Plan Anual (Ahorrá $100.000)'}</span>
-              {showPlansModal ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              <span>{tier === 'free' ? 'Sumar negocios' : 'Pasar a Anual'}</span>
+              {showPlans ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
             </button>
           )}
         </div>
-
-        {errorMsg && renderErrorMessage()}
-        {!isYearly && showPlansModal && renderPlanCards(status)}
-      </div>
-    );
-  }
-
-  // D. PAGO PENDIENTE (PAST DUE)
-  if (status === 'past_due') {
-    return (
-      <div className="space-y-4">
-        <div className="rounded-3xl border border-amber-300 bg-amber-50 p-5 text-xs text-amber-900 sm:text-sm shadow-xs">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold text-[15px] text-amber-950">
-                  Período finalizado · Renovación pendiente
-                </p>
-                <p className="mt-0.5 text-xs text-amber-800 leading-relaxed">
-                  Tu período de suscripción ha concluido. Elegí tu plan para reactivar la edición y recepción de pedidos al instante.
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {renderPlanCards(status)}
-      </div>
-    );
-  }
-
-  // E. SUSCRIPCIÓN INACTIVA / NUEVO LOCAL (SELECCIÓN DE PLAN ESTILO GOOGLE ONE)
-  return (
-    <div className="space-y-5">
-      <div className="text-center sm:text-left">
-        <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-[12px] font-semibold text-blue-700 mb-2">
-          <ShieldCheck className="h-3.5 w-3.5" /> Planes y Suscripción Carta App
-        </div>
-        <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-neutral-900">
-          Elegí el plan perfecto para tu local
-        </h2>
-        <p className="mt-1 text-sm text-neutral-600 max-w-2xl">
-          El primer mes es 100% gratuito. Después podés elegir entre pago mensual o anual con descuento exclusivo vía Mercado Pago.
-        </p>
       </div>
 
-      {errorMsg && renderErrorMessage()}
-      {renderPlanCards(status)}
-    </div>
-  );
-
-  function renderErrorMessage() {
-    return (
-      <div className="flex items-start justify-between gap-2 rounded-2xl border border-red-200 bg-red-50 p-4 text-xs text-red-900 animate-fade-in">
-        <div className="flex items-start gap-2">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
-          <span>{errorMsg}</span>
+      {errorMsg && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-900 animate-fade-in">
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-600" />
+            {errorMsg}
+          </span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="font-semibold text-red-700 hover:opacity-75"
+          >
+            Cerrar
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={() => setErrorMsg(null)}
-          className="text-red-700 hover:text-red-900 text-xs font-semibold"
+      )}
+
+      {/* Tarjetas minimalistas de actualización */}
+      {showPlans && !isDemo && tier !== 'yearly' && (
+        <div
+          className={`grid gap-4 pt-1 animate-fade-in ${
+            tier === 'free' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1 max-w-md'
+          }`}
         >
-          Cerrar
-        </button>
-      </div>
-    );
-  }
-
-  // Tarjetas de planes filtradas: solo planes superiores o nada si ya tiene anual
-  function renderPlanCards(currentStatus: SubscriptionStatus) {
-    const isTrialActive = currentStatus === 'trialing' || store.plan_type === 'trial';
-    const isTrialUsed = Boolean(
-      isTrialActive || (store.trial_end && new Date(store.trial_end).getTime() < Date.now())
-    );
-    const isMonthlyActive = currentStatus === 'active' && store.plan_type === 'monthly';
-    const isYearlyActive = currentStatus === 'active' && store.plan_type === 'yearly';
-
-    // Regla de negocio estricta:
-    // Si la persona ya tiene un plan asignado entonces no le puede aparecer para comprar dicho plan.
-    // Debe aparecerle unicamente un plan superior o nada en caso de tener el plan anual ya asignado.
-    const showTrial = !isTrialUsed && !isTrialActive && currentStatus !== 'active';
-    const showMonthly = !isMonthlyActive && !isYearlyActive && !isTrialActive;
-    const showYearly = !isYearlyActive;
-
-    // En período de prueba (trial), los planes superiores para continuar son Mensual y Anual
-    const canShowMonthlyInTrial = currentStatus === 'trialing';
-    const effectiveShowMonthly = showMonthly || canShowMonthlyInTrial;
-
-    const cardCount = [showTrial, effectiveShowMonthly, showYearly].filter(Boolean).length;
-    if (cardCount === 0) return null;
-
-    const gridClass =
-      cardCount === 1
-        ? 'grid grid-cols-1 max-w-md mx-auto gap-5 lg:gap-6 pt-2'
-        : cardCount === 2
-        ? 'grid grid-cols-1 md:grid-cols-2 max-w-3xl mx-auto gap-5 lg:gap-6 pt-2'
-        : 'grid grid-cols-1 md:grid-cols-3 gap-5 lg:gap-6 pt-2';
-
-    return (
-      <div className="space-y-4">
-        {isMonthlyActive && (
-          <div className="rounded-2xl border border-[#1a73e8]/30 bg-blue-50/70 p-4 text-xs text-blue-950 sm:text-sm">
-            <div className="flex items-start gap-2.5">
-              <Sparkles className="h-4 w-4 text-[#1a73e8] shrink-0 mt-0.5" />
+          {tier === 'free' && (
+            <div className="card flex flex-col justify-between p-6">
               <div>
-                <p className="font-bold text-blue-950">Plan superior disponible: Plan Anual Pro</p>
-                <p className="mt-0.5 text-xs text-blue-800 leading-relaxed">
-                  Ya contás con el Plan Mensual activo. Mejorá tu suscripción al Plan Anual para obtener 2 meses bonificados ($100.000 ARS de ahorro directo) y asegurar tu carta todo el año.
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className={gridClass}>
-          {/* =========================================================================
-              TARJETA 1: GRATIS (Primer mes gratuito)
-             ========================================================================= */}
-          {showTrial && (
-            <div className="relative flex flex-col justify-between rounded-[32px] border border-neutral-200 bg-white p-6 sm:p-7 shadow-xs hover:border-neutral-300 transition-all duration-200">
-              <div>
-                <h3 className="text-[26px] font-bold tracking-tight text-neutral-900">
-                  {TRIAL_CONFIG.name}
-                </h3>
-
-                <p className="mt-2 text-[13.5px] leading-relaxed text-neutral-600 min-h-[56px]">
-                  Obtén <strong className="font-semibold text-neutral-900">30 días de prueba gratuita</strong> para digitalizar tu carta, recibir pedidos por WhatsApp y probar con tus clientes.
-                </p>
-
-                {/* Precio */}
-                <div className="mt-6 pt-4 border-t border-neutral-100">
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="text-lg font-semibold text-neutral-900">$</span>
-                    <span className="text-4xl sm:text-[42px] font-extrabold tracking-tight text-neutral-900">
-                      0
-                    </span>
-                    <span className="text-[13px] font-medium text-neutral-500">
-                      ARS {TRIAL_CONFIG.interval}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[12px] text-neutral-500">
-                    {TRIAL_CONFIG.subtext}
-                  </p>
+                <div className="flex items-baseline justify-between">
+                  <h3 className="text-lg font-bold text-ink">Mensual</h3>
+                  <span className="text-xs text-muted">Multi-negocio</span>
                 </div>
-
-                {/* Lista de características */}
-                <ul className="mt-6 space-y-2.5 text-[13px] text-neutral-700">
-                  {TRIAL_CONFIG.features.map((feature) => (
-                    <li key={feature} className="flex items-start gap-2">
-                      <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-                      <span>{feature}</span>
+                <div className="mt-3 flex items-baseline gap-1">
+                  <span className="text-3xl font-extrabold tracking-tight text-ink">
+                    ${MERCADOPAGO_PLANS.monthly.formattedPrice}
+                  </span>
+                  <span className="text-xs text-muted">ARS / mes</span>
+                </div>
+                <ul className="mt-4 space-y-2 text-xs text-muted">
+                  {MERCADOPAGO_PLANS.monthly.features.map((f) => (
+                    <li key={f} className="flex items-center gap-2">
+                      <Check className="h-3.5 w-3.5 text-ink shrink-0" />
+                      <span>{f}</span>
                     </li>
                   ))}
                 </ul>
               </div>
 
-              <div className="mt-8 pt-4">
-                <button
-                  type="button"
-                  disabled={activatingTrial || isTrialUsed}
-                  onClick={handleActivateTrial}
-                  className="inline-flex h-12 w-full items-center justify-center rounded-full border border-neutral-300 bg-white px-6 text-[14px] font-semibold text-neutral-900 transition hover:bg-neutral-50 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none"
-                >
-                  {activatingTrial ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                      <span>Activando mes gratis...</span>
-                    </>
-                  ) : isTrialUsed ? (
-                    'Prueba ya utilizada'
-                  ) : (
-                    'Comenzar'
-                  )}
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={loadingPlan !== null}
+                onClick={() => handleCheckout('monthly')}
+                className="btn-secondary mt-6 h-10 w-full text-xs font-semibold"
+              >
+                {loadingPlan === 'monthly' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  'Elegir Mensual'
+                )}
+              </button>
             </div>
           )}
 
-          {/* =========================================================================
-              TARJETA 2: PLAN MENSUAL ($50.000 ARS / mes)
-             ========================================================================= */}
-          {effectiveShowMonthly && (
-            <div className="relative flex flex-col justify-between rounded-[32px] border border-neutral-200 bg-white p-6 sm:p-7 shadow-xs hover:border-neutral-300 transition-all duration-200">
-              <div>
-                <h3 className="text-[26px] font-bold tracking-tight text-neutral-900">
-                  {MERCADOPAGO_PLANS.monthly.name}
-                </h3>
-
-                <p className="mt-2 text-[13.5px] leading-relaxed text-neutral-600 min-h-[56px]">
-                  Obtén <strong className="font-semibold text-neutral-900">acceso ilimitado</strong> a pedidos por WhatsApp, mozo en mesa, QR de alta resolución y catálogo visual.
-                </p>
-
-                {/* Precio */}
-                <div className="mt-6 pt-4 border-t border-neutral-100">
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="text-lg font-semibold text-neutral-900">$</span>
-                    <span className="text-3xl sm:text-[38px] font-extrabold tracking-tight text-neutral-900">
-                      {MERCADOPAGO_PLANS.monthly.formattedPrice}
-                    </span>
-                    <span className="text-[13px] font-medium text-neutral-500">
-                      ARS {MERCADOPAGO_PLANS.monthly.interval}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[12px] text-neutral-500">
-                    Cobro mensual vía Mercado Pago
-                  </p>
-                </div>
-
-                {/* Lista de características */}
-                <ul className="mt-6 space-y-2.5 text-[13px] text-neutral-700">
-                  {MERCADOPAGO_PLANS.monthly.features.map((feature) => (
-                    <li key={feature} className="flex items-start gap-2">
-                      <Check className="h-4 w-4 text-[#1a73e8] shrink-0 mt-0.5" />
-                      <span>{feature}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="mt-8 pt-4">
-                <button
-                  type="button"
-                  disabled={loadingPlan !== null}
-                  onClick={() => handleMercadoPagoCheckout('monthly')}
-                  className="inline-flex h-12 w-full items-center justify-center rounded-full bg-[#1a73e8] px-6 text-[14px] font-semibold text-white shadow-sm transition hover:bg-[#1557b0] active:scale-[0.98] disabled:opacity-50"
-                >
-                  {loadingPlan === 'monthly' ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                      <span>Conectando con Mercado Pago...</span>
-                    </>
-                  ) : (
-                    'Comenzar'
-                  )}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* =========================================================================
-              TARJETA 3: PLAN ANUAL ($500.000 ARS / año) - DESTACADO / MÁS ELEGIDO
-             ========================================================================= */}
-          {showYearly && (
-            <div className="relative flex flex-col justify-between rounded-[32px] border-2 border-[#1a73e8] bg-white p-6 sm:p-7 shadow-md transition-all duration-200">
-              {/* Pill superior destacada */}
-              <div className="absolute -top-3.5 left-6 right-6 flex justify-center">
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#1a73e8] px-3.5 py-1 text-[11px] font-bold uppercase tracking-wider text-white shadow-sm">
-                  <Sparkles className="h-3 w-3" /> Ahorrás $100.000 (2 meses gratis)
+          <div className="card relative flex flex-col justify-between border-ink/20 p-6 ring-1 ring-ink/10">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-lg font-bold text-ink">Anual</h3>
+                <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  2 meses gratis
                 </span>
               </div>
-
-              <div className="pt-2">
-                <h3 className="text-[26px] font-bold tracking-tight text-neutral-900">
-                  {MERCADOPAGO_PLANS.yearly.name}
-                </h3>
-
-                <p className="mt-2 text-[13.5px] leading-relaxed text-neutral-600 min-h-[56px]">
-                  Obtén <strong className="font-semibold text-neutral-900">la opción más conveniente</strong>. Asegurá tu carta todo el año al mejor precio garantizado.
-                </p>
-
-                {/* Precio */}
-                <div className="mt-6 pt-4 border-t border-neutral-100">
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="text-lg font-semibold text-neutral-900">$</span>
-                    <span className="text-3xl sm:text-[38px] font-extrabold tracking-tight text-neutral-900">
-                      {MERCADOPAGO_PLANS.yearly.formattedPrice}
-                    </span>
-                    <span className="text-[13px] font-medium text-neutral-500">
-                      ARS {MERCADOPAGO_PLANS.yearly.interval}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[12px] font-semibold text-emerald-600">
-                    Equivale a solo $41.666 ARS por mes
-                  </p>
-                </div>
-
-                {/* Lista de características */}
-                <ul className="mt-6 space-y-2.5 text-[13px] text-neutral-700">
-                  {MERCADOPAGO_PLANS.yearly.features.map((feature) => (
-                    <li key={feature} className="flex items-start gap-2">
-                      <Check className="h-4 w-4 text-[#1a73e8] shrink-0 mt-0.5" />
-                      <span className={feature.includes('bonificados') ? 'font-semibold text-neutral-900' : ''}>
-                        {feature}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+              <div className="mt-3 flex items-baseline gap-1">
+                <span className="text-3xl font-extrabold tracking-tight text-ink">
+                  ${MERCADOPAGO_PLANS.yearly.formattedPrice}
+                </span>
+                <span className="text-xs text-muted">ARS / año</span>
               </div>
-
-              <div className="mt-8 pt-4">
-                <button
-                  type="button"
-                  disabled={loadingPlan !== null}
-                  onClick={() => handleMercadoPagoCheckout('yearly')}
-                  className="inline-flex h-12 w-full items-center justify-center rounded-full bg-[#1a73e8] px-6 text-[14px] font-semibold text-white shadow-md transition hover:bg-[#1557b0] active:scale-[0.98] disabled:opacity-50"
-                >
-                  {loadingPlan === 'yearly' ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                      <span>Conectando con Mercado Pago...</span>
-                    </>
-                  ) : isMonthlyActive ? (
-                    'Mejorar a Plan Anual'
-                  ) : (
-                    'Comenzar'
-                  )}
-                </button>
-              </div>
+              <ul className="mt-4 space-y-2 text-xs text-muted">
+                {MERCADOPAGO_PLANS.yearly.features.map((f) => (
+                  <li key={f} className="flex items-start gap-2">
+                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                    <span className={f.includes('Desarrollo') ? 'font-semibold text-ink' : ''}>
+                      {f}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             </div>
-          )}
+
+            <button
+              type="button"
+              disabled={loadingPlan !== null}
+              onClick={() => handleCheckout('yearly')}
+              className="btn-primary mt-6 h-10 w-full text-xs font-semibold"
+            >
+              {loadingPlan === 'yearly' ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                'Elegir Anual'
+              )}
+            </button>
+          </div>
         </div>
-      </div>
-    );
-  }
+      )}
+    </div>
+  );
 }

@@ -23,6 +23,8 @@ export type SubscriptionStatus =
   | 'canceled'
   | 'unpaid';
 
+export type PlanType = 'free' | 'trial' | 'monthly' | 'yearly';
+
 export type Store = {
   id: string;
   name: string;
@@ -55,7 +57,7 @@ export type Store = {
   mp_payment_id?: string | null;
   mp_preference_id?: string | null;
   mp_merchant_order_id?: string | null;
-  plan_type?: 'trial' | 'monthly' | 'yearly' | null;
+  plan_type?: PlanType | null;
   subscription_status?: SubscriptionStatus;
   trial_end?: string | null;
   current_period_end?: string | null;
@@ -121,7 +123,7 @@ export type PublicStore = Pick<
   | 'parent_store_id'
 > & {
   subscription_status?: SubscriptionStatus;
-  plan_type?: 'trial' | 'monthly' | 'yearly' | null;
+  plan_type?: PlanType | null;
   trial_end?: string | null;
   current_period_end?: string | null;
 };
@@ -152,6 +154,43 @@ export type DirectoryStore = PublicStore & {
     name: string;
     price: number;
   }>;
+};
+
+/** Tipos de íconos ilustrados estilo Ghibli en el Mapa Gastronómico */
+export type GhibliFoodType =
+  | 'ramen'
+  | 'burger'
+  | 'pizza'
+  | 'sushi'
+  | 'beer'
+  | 'coffee'
+  | 'cake'
+  | 'onigiri'
+  | 'taco'
+  | 'salad';
+
+/** Pin del Mapa Gastronómico (/mapa) gestionado por Administradores */
+export type GastroMapMarker = {
+  id: string;
+  lat: number;
+  lng: number;
+  food_type: GhibliFoodType;
+  title: string;
+  note?: string | null;
+  store_id?: string | null;
+  store_slug?: string | null;
+  created_at: string;
+};
+
+/** Publicación oficial del feed "¿Qué hacemos?" (/que-hacemos) con hasta 3 fotos */
+export type AdminFeedPost = {
+  id: string;
+  title?: string | null;
+  content: string;
+  image_urls: string[];
+  storage_paths?: string[];
+  author_label: string;
+  created_at: string;
 };
 
 

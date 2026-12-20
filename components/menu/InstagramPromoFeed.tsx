@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { ClocheIcon } from '@/components/ClocheIcon';
+import { PublicDrawer } from '@/components/navigation/PublicDrawer';
 import { PwaInstallButton } from '@/components/PwaInstallButton';
 import { Sheet } from '@/components/ui/Sheet';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
@@ -59,6 +60,7 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
   const [selectedRubro, setSelectedRubro] = useState<string>('all');
   const [onlyPromos, setOnlyPromos] = useState(false);
   const [onlyFoodTrucks, setOnlyFoodTrucks] = useState(false);
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [sortBy, setSortBy] = useState<'featured' | 'az'>('featured');
   const [viewMode, setViewMode] = useState<'cards' | 'list'>('cards');
 
@@ -159,6 +161,7 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
       }
 
       if (onlyPromos && !s.has_promos) return false;
+      if (onlyFavorites && !likedStoreIds.has(s.id)) return false;
       if (
         onlyFoodTrucks &&
         !s.is_branch &&
@@ -184,7 +187,7 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
       if (a.has_promos !== b.has_promos) return a.has_promos ? -1 : 1;
       return a.name.localeCompare(b.name, 'es');
     });
-  }, [stores, query, selectedLocation, selectedRubro, onlyPromos, onlyFoodTrucks, sortBy]);
+  }, [stores, query, selectedLocation, selectedRubro, onlyPromos, onlyFoodTrucks, onlyFavorites, likedStoreIds, sortBy]);
 
   // Promociones filtradas también por ubicación si el usuario eligió una zona específica
   const filteredPromos = useMemo(() => {
@@ -209,16 +212,19 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
          ===================================================================== */}
       <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-neutral-950/90 backdrop-blur-2xl">
         <div className="mx-auto max-w-2xl px-3.5 pt-3 pb-2.5 space-y-2.5">
-          {/* Fila superior: Volver + Buscador Pill + Botón PWA/Ubicación */}
+          {/* Fila superior: Hamburguesa Lateral + Volver opcional + Buscador Pill + PWA */}
           <div className="flex items-center gap-2">
-            <Link
-              href={fromSlug ? `/p/${fromSlug}` : '/'}
-              className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/[0.08] text-white ring-1 ring-white/10 transition hover:bg-white/15 active:scale-95"
-              aria-label="Volver"
-              title={fromSlug ? 'Volver a la carta' : 'Volver al inicio'}
-            >
-              <ArrowLeft className="h-4.5 w-4.5" />
-            </Link>
+            <PublicDrawer variant="dark" />
+            {fromSlug && (
+              <Link
+                href={`/p/${fromSlug}`}
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/[0.08] text-white ring-1 ring-white/10 transition hover:bg-white/15 active:scale-95"
+                aria-label="Volver a la carta"
+                title="Volver a la carta"
+              >
+                <ArrowLeft className="h-4.5 w-4.5" />
+              </Link>
+            )}
 
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/45" />
@@ -377,6 +383,20 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
           >
             <Truck className="h-3.5 w-3.5" />
             <span>Food Trucks</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setOnlyFavorites(!onlyFavorites)}
+            className={cn(
+              'inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold transition active:scale-95',
+              onlyFavorites
+                ? 'bg-rose-500 text-white shadow-sm'
+                : 'bg-white/[0.07] text-white/85 ring-1 ring-white/10 hover:bg-white/12'
+            )}
+          >
+            <Heart className={cn('h-3.5 w-3.5', onlyFavorites && 'fill-current')} />
+            <span>Favoritos</span>
           </button>
         </section>
 

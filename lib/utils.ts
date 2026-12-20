@@ -46,6 +46,9 @@ export const RESERVED_SLUGS = [
   'menu-principal',
   'explorar',
   'promos',
+  'mapa',
+  'que-hacemos',
+  'gestionar',
 ];
 export function isReservedSlug(slug: string) {
   return RESERVED_SLUGS.includes(slug.trim().toLowerCase());
