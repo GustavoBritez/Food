@@ -556,10 +556,12 @@ export function WhatWeDoFeed({
   initialPosts,
   isAdmin,
   userId,
+  stores = [],
 }: {
   initialPosts: AdminFeedPost[];
   isAdmin: boolean;
   userId?: string | null;
+  stores?: ComposerStoreOption[];
 }) {
   const [posts, setPosts] = useState<AdminFeedPost[]>(initialPosts);
 
@@ -602,13 +604,25 @@ export function WhatWeDoFeed({
         {isAdmin && userId && (
           <AdminFeedComposer
             userId={userId}
+            stores={stores}
             onPublished={(created) => setPosts((prev) => [created, ...prev])}
           />
         )}
 
         {posts.length === 0 ? (
-          <div className="card p-10 text-center text-sm text-muted">
-            Aún no hay publicaciones.
+          <div className="card p-10 text-center space-y-2">
+            <p className="text-sm font-semibold text-ink">
+              Aún no hay publicaciones en ¿Qué hacemos?.
+            </p>
+            {isAdmin && (
+              <p className="text-xs text-muted">
+                Creá una publicación arriba o copiá tus promociones de Explorar desde{' '}
+                <Link href="/admin" className="font-semibold text-ink underline">
+                  Panel Admin → Gestionar → Explorar
+                </Link>
+                .
+              </p>
+            )}
           </div>
         ) : (
           <div className="space-y-4">

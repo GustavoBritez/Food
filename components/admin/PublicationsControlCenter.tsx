@@ -61,6 +61,7 @@ type Props = {
   userId: string;
   isDemo?: boolean;
   onPendingCountChange?: (count: number) => void;
+  onCountsChange?: (counts: { pendingTickets: number; activeFeed: number; activePromos: number }) => void;
 };
 
 function getDaysRemaining(expiresAt: string) {
@@ -83,6 +84,7 @@ export function PublicationsControlCenter({
   userId,
   isDemo = false,
   onPendingCountChange,
+  onCountsChange,
 }: Props) {
   const [allStores, setAllStores] = useState<StoreOption[]>(stores);
 
@@ -102,6 +104,8 @@ export function PublicationsControlCenter({
   const [bannerMsg, setBannerMsg] = useState<{
     type: 'ok' | 'err';
     text: string;
+    href?: string;
+    hrefLabel?: string;
   } | null>(null);
 
   // Filtros de visualización
@@ -158,20 +162,23 @@ export function PublicationsControlCenter({
   const [uploadingEditPromo, setUploadingEditPromo] = useState(false);
   const editPromoFileRef = useRef<HTMLInputElement>(null);
 
-  function notify(type: 'ok' | 'err', text: string) {
-    setBannerMsg({ type, text });
+  function notify(type: 'ok' | 'err', text: string, href?: string, hrefLabel?: string) {
+    setBannerMsg({ type, text, href, hrefLabel });
   }
 
   useEffect(() => {
     if (!bannerMsg) return;
-    const t = setTimeout(() => setBannerMsg(null), 4500);
+    const t = setTimeout(() => setBannerMsg(null), 5500);
     return () => clearTimeout(t);
   }, [bannerMsg]);
 
   useEffect(() => {
     const pendingCount = tickets.filter((t) => t.status === 'pending').length;
+    const activeFeed = feedPosts.filter((p) => p.is_active !== false).length;
+    const activePromos = promos.filter((p) => p.is_active !== false).length;
     onPendingCountChange?.(pendingCount);
-  }, [tickets, onPendingCountChange]);
+    onCountsChange?.({ pendingTickets: pendingCount, activeFeed, activePromos });
+  }, [tickets, feedPosts, promos, onPendingCountChange, onCountsChange]);
 
   const loadAllData = useCallback(async () => {
     if (isDemo) return;
@@ -756,7 +763,12 @@ export function PublicationsControlCenter({
         if (data.feedPost) {
           setFeedPosts((prev) => [data.feedPost as AdminFeedPost, ...prev]);
         }
-        notify('ok', '¡Promoción copiada también a ¿Qué hacemos?!');
+        notify(
+          'ok',
+          '¡Publicado también en ¿Qué hacemos?!',
+          '/que-hacemos',
+          'Ver en ¿Qué hacemos?'
+        );
       } else if (data.promo) {
         setPromos((prev) =>
           prev
@@ -942,18 +954,49 @@ export function PublicationsControlCenter({
     return true;
   });
 
+  // Permite saber qué promociones de Explorar ya están publicadas también en ¿Qué hacemos?
+  const feedImageSet = new Set(
+    feedPosts.flatMap((fp) => (Array.isArray(fp.image_urls) ? fp.image_urls : []))
+  );
+  const isPromoInQueHacemos = (promo: PromoPost) =>
+    feedImageSet.has(promo.image_url) ||
+    feedPosts.some(
+      (fp) =>
+        fp.store_id === promo.store_id &&
+        fp.content.trim().toLowerCase() === promo.caption.trim().toLowerCase()
+    );
+
   return (
     <div className="w-full min-w-0 space-y-5">
       {bannerMsg && (
         <div
           className={cn(
-            'rounded-2xl border px-4 py-3 text-xs font-semibold animate-fade-in',
+            'fixed bottom-5 left-1/2 z-50 flex w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-semibold shadow-2xl backdrop-blur-xl animate-fade-in',
             bannerMsg.type === 'ok'
-              ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-900'
-              : 'border-red-500/25 bg-red-50 text-red-900'
+              ? 'border-emerald-500/30 bg-neutral-950/95 text-white'
+              : 'border-red-500/40 bg-red-600 text-white'
           )}
         >
-          {bannerMsg.text}
+          <span>{bannerMsg.text}</span>
+          <div className="flex shrink-0 items-center gap-2">
+            {bannerMsg.href && (
+              <Link
+                href={bannerMsg.href}
+                target="_blank"
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-neutral-950"
+              >
+                {bannerMsg.hrefLabel || 'Abrir'} <ExternalLink className="h-3 w-3" />
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() => setBannerMsg(null)}
+              className="text-white/70 hover:text-white"
+              aria-label="Cerrar aviso"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -1412,8 +1455,59 @@ export function PublicationsControlCenter({
               <Loader2 className="h-5 w-5 animate-spin" />
             </div>
           ) : filteredFeedPosts.length === 0 ? (
-            <div className="card p-8 text-center text-xs text-muted">
-              No hay publicaciones en este filtro de <strong>¿Qué hacemos?</strong>.
+            <div className="card p-6 sm:p-8 text-center space-y-4">
+              <div>
+                <p className="text-sm font-bold text-ink">
+                  Todavía no hay publicaciones en ¿Qué hacemos?
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  Las promociones de <strong>Explorar</strong> y las notas de{' '}
+                  <strong>¿Qué hacemos?</strong> se gestionan por separado. Creá una arriba o traé en 1 clic cualquiera de tus promociones activas de Explorar:
+                </p>
+              </div>
+
+              {promos.length > 0 && (
+                <div className="grid grid-cols-1 gap-2.5 text-left sm:grid-cols-2">
+                  {promos.slice(0, 4).map((pr) => {
+                    const isBusy = busyId === pr.id;
+                    return (
+                      <div
+                        key={pr.id}
+                        className="flex items-center justify-between gap-2.5 rounded-2xl border border-black/[0.07] bg-canvas/60 p-2.5"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-neutral-900">
+                            <Image
+                              src={pr.image_url}
+                              alt={pr.store_name}
+                              fill
+                              sizes="44px"
+                              className="object-cover"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-bold text-ink">{pr.store_name}</p>
+                            <p className="truncate text-[11px] text-muted">{pr.caption}</p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handlePromoAction(pr, 'send_to_que_hacemos')}
+                          className="btn-primary h-8 shrink-0 px-2.5 text-[11px] font-bold"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Plus className="h-3.5 w-3.5" />
+                          )}
+                          <span>Publicar acá</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-3">
@@ -2259,15 +2353,31 @@ export function PublicationsControlCenter({
                       </div>
 
                       <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handlePromoAction(post, 'send_to_que_hacemos')}
-                          className="btn-secondary h-7 px-2 text-[10.5px] font-semibold"
-                          title="Publicar también en ¿Qué hacemos?"
-                        >
-                          <Sparkles className="h-3 w-3" /> ¿Qué hacemos?
-                        </button>
+                        {isPromoInQueHacemos(post) ? (
+                          <Link
+                            href="/que-hacemos"
+                            target="_blank"
+                            className="inline-flex h-7 items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 text-[10.5px] font-bold text-emerald-800"
+                            title="Esta publicación ya está visible en ¿Qué hacemos?"
+                          >
+                            <Check className="h-3 w-3" /> En ¿Qué hacemos?
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handlePromoAction(post, 'send_to_que_hacemos')}
+                            className="btn-secondary h-7 px-2.5 text-[10.5px] font-semibold"
+                            title="Publicar una copia también en el muro ¿Qué hacemos?"
+                          >
+                            {isBusy ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3 w-3" />
+                            )}
+                            <span>+ Enviar a ¿Qué hacemos?</span>
+                          </button>
+                        )}
 
                         <a
                           href={`https://wa.me/${post.store_whatsapp}`}

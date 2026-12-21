@@ -221,15 +221,34 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
   // Negocio X seleccionado para inspeccionar tráfico específico (null = vista global)
   const [selectedBusinessId, setSelectedBusinessId] = useState<string | null>(null);
 
-  // Contador en vivo de tickets pendientes y marcadores del Mapa Gastronómico
+  // Contadores en vivo de tickets, ¿Qué hacemos? y Explorar
   const [pendingTicketsCount, setPendingTicketsCount] = useState<number>(() =>
     isDemo ? DEMO_PUBLICATION_REQUESTS.filter((r) => r.status === 'pending').length : 0
   );
+  const [activeFeedCount, setActiveFeedCount] = useState<number | null>(null);
+  const [activePromosCount, setActivePromosCount] = useState<number | null>(null);
   const [mapMarkers, setMapMarkers] = useState<GastroMapMarker[]>(() =>
     isDemo ? DEMO_MAP_MARKERS : []
   );
   const [mapEvents, setMapEvents] = useState<GastroEvent[]>(() =>
     isDemo ? DEMO_GASTRO_EVENTS : []
+  );
+
+  const handleCountsChange = useCallback(
+    ({
+      pendingTickets,
+      activeFeed,
+      activePromos,
+    }: {
+      pendingTickets: number;
+      activeFeed: number;
+      activePromos: number;
+    }) => {
+      setPendingTicketsCount(pendingTickets);
+      setActiveFeedCount(activeFeed);
+      setActivePromosCount(activePromos);
+    },
+    []
   );
 
   const loadOverview = useCallback(async () => {
@@ -263,14 +282,25 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
 
   useEffect(() => {
     if (isDemo) return;
-    fetch('/api/publication-requests?scope=admin')
-      .then((r) => r.json())
-      .then((d) => {
-        if (typeof d?.counts?.pending === 'number') {
-          setPendingTicketsCount(d.counts.pending);
-        }
-      })
-      .catch(() => undefined);
+    Promise.all([
+      fetch('/api/publication-requests?scope=admin').then((r) => r.json()).catch(() => ({})),
+      fetch('/api/feed-posts?scope=admin').then((r) => r.json()).catch(() => ({})),
+      fetch('/api/admin/promos').then((r) => r.json()).catch(() => ({})),
+    ]).then(([reqData, feedData, promoData]) => {
+      if (typeof reqData?.counts?.pending === 'number') {
+        setPendingTicketsCount(reqData.counts.pending);
+      }
+      if (Array.isArray(feedData?.posts)) {
+        setActiveFeedCount(
+          feedData.posts.filter((p: { is_active?: boolean }) => p.is_active !== false).length
+        );
+      }
+      if (Array.isArray(promoData?.promos)) {
+        setActivePromosCount(
+          promoData.promos.filter((p: { is_active?: boolean }) => p.is_active !== false).length
+        );
+      }
+    });
   }, [isDemo]);
 
   useEffect(() => {
@@ -440,6 +470,18 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
           >
             <Sparkles className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">¿Qué hacemos?</span>
+            {activeFeedCount !== null && (
+              <span
+                className={cn(
+                  'ml-0.5 inline-flex h-4.5 min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-bold tabular-nums',
+                  subTab === 'feed'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-black/[0.06] text-muted'
+                )}
+              >
+                {activeFeedCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -452,6 +494,18 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
           >
             <Flame className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">Explorar</span>
+            {activePromosCount !== null && (
+              <span
+                className={cn(
+                  'ml-0.5 inline-flex h-4.5 min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-bold tabular-nums',
+                  subTab === 'promos'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-black/[0.06] text-muted'
+                )}
+              >
+                {activePromosCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -816,6 +870,7 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
           userId={userId}
           isDemo={isDemo}
           onPendingCountChange={setPendingTicketsCount}
+          onCountsChange={handleCountsChange}
         />
       )}
 

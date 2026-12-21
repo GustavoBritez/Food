@@ -312,21 +312,30 @@ export async function PATCH(req: Request) {
     if (action === 'send_to_que_hacemos') {
       const storagePath =
         existing.storage_path || extractStoragePathFromUrl(existing.image_url);
+      const rawTitle = existing.badge_text
+        ? `${existing.store_name} · ${existing.badge_text}`
+        : existing.store_name;
+      const cleanWp = normalizeWhatsapp(existing.store_whatsapp || '');
+      const validWp = /^[0-9]{8,15}$/.test(cleanWp) ? cleanWp : null;
+
       const { data: createdFeed, error: feedErr } = await admin
         .from('admin_feed_posts')
         .insert({
-          title: existing.badge_text ? `${existing.store_name} · ${existing.badge_text}` : existing.store_name,
-          content: existing.caption,
+          title: rawTitle.slice(0, 120),
+          content: String(existing.caption || rawTitle).slice(0, 1500),
           image_urls: [existing.image_url],
           storage_paths: storagePath ? [storagePath] : [],
-          author_label: existing.store_name,
+          author_label: String(existing.store_name || 'Carta App').slice(0, 60),
           store_id: existing.store_id,
-          store_name: existing.store_name,
-          store_slug: existing.store_slug,
-          store_whatsapp: existing.store_whatsapp,
-          store_logo_url: existing.store_logo_url,
+          store_name: String(existing.store_name || '').slice(0, 80) || null,
+          store_slug: existing.store_slug ? String(existing.store_slug).slice(0, 60) : null,
+          store_whatsapp: validWp,
+          store_logo_url:
+            existing.store_logo_url && existing.store_logo_url.startsWith('https://')
+              ? existing.store_logo_url
+              : null,
           cta_label: existing.store_slug ? 'Ver carta digital' : null,
-          badge_text: existing.badge_text,
+          badge_text: existing.badge_text ? String(existing.badge_text).slice(0, 30) : null,
           promo_price: existing.promo_price,
           is_pinned: false,
           is_active: true,
