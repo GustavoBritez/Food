@@ -37,6 +37,14 @@ create table if not exists public.stores (
   theme                   text not null default 'dark' check (theme in ('dark', 'light')),
   bg_color                text check (bg_color is null or bg_color ~ '^#[0-9a-fA-F]{6}$'),
   button_style            text not null default 'accent' check (button_style in ('accent', 'whatsapp', 'monochrome')),
+  theme_config            jsonb not null default '{
+    "presetId": "urban_bar",
+    "fontPair": "modern",
+    "bgPattern": "none",
+    "priceFormat": "badge",
+    "showNetPrice": false,
+    "showWatermark": false
+  }'::jsonb,
   created_by              uuid references auth.users (id) on delete cascade default auth.uid(),
   -- Relación de Sucursales / Food Trucks (NULL si es local principal, o ID del local padre si es sucursal)
   parent_store_id         uuid references public.stores (id) on delete cascade,
@@ -69,6 +77,15 @@ alter table public.stores add column if not exists mp_merchant_order_id text;
 alter table public.stores add column if not exists extra_branches_purchased int not null default 0;
 alter table public.stores add column if not exists location text check (location is null or char_length(location) <= 80);
 alter table public.stores add column if not exists category_tag text check (category_tag is null or char_length(category_tag) <= 40);
+alter table public.stores
+  add column if not exists theme_config jsonb not null default '{
+    "presetId": "urban_bar",
+    "fontPair": "modern",
+    "bgPattern": "none",
+    "priceFormat": "badge",
+    "showNetPrice": false,
+    "showWatermark": false
+  }'::jsonb;
 alter table public.stores drop constraint if exists stores_layout_check;
 update public.stores set layout = 'feed' where layout not in ('feed', 'list', 'grid', 'editorial');
 alter table public.stores add constraint stores_layout_check check (layout in ('feed', 'list', 'grid', 'editorial'));
@@ -716,6 +733,31 @@ alter table public.stores
 alter table public.stores alter column subscription_status set default 'active';
 alter table public.stores alter column plan_type set default 'free';
 alter table public.stores drop constraint if exists stores_mp_payment_id_key;
+
+create or replace function public.expire_overdue_subscriptions()
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_count int := 0;
+begin
+  with expired as (
+    update public.stores
+       set subscription_status = 'active',
+           plan_type = 'free',
+           current_period_end = null
+     where parent_store_id is null
+       and plan_type in ('trial', 'monthly', 'yearly')
+       and current_period_end is not null
+       and current_period_end <= now()
+    returning id
+  )
+  select count(*) into v_count from expired;
+  return v_count;
+end;
+$$;
 
 alter table public.stores drop constraint if exists stores_slug_not_reserved;
 alter table public.stores add constraint stores_slug_not_reserved
