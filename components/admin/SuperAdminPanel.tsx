@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Flame,
   Globe2,
+  Inbox,
   Loader2,
   Map as MapIcon,
   RefreshCw,
@@ -22,11 +23,10 @@ import type {
   ManagedBusinessItem,
   StoreTrafficMetrics,
 } from '@/app/api/admin/overview/route';
-import { AdminFeedComposer, FeedPostCard } from '@/components/feed/WhatWeDoFeed';
 import { GhibliFoodIcon } from '@/components/map/GhibliFoodIcons';
-import { PromoFeedManager } from '@/components/admin/PromoFeedManager';
-import { DEMO_ADMIN_FEED_POSTS, DEMO_MAP_MARKERS } from '@/lib/demo';
-import type { AdminFeedPost, GastroMapMarker, Store } from '@/lib/types';
+import { PublicationsControlCenter } from '@/components/admin/PublicationsControlCenter';
+import { DEMO_MAP_MARKERS, DEMO_PUBLICATION_REQUESTS } from '@/lib/demo';
+import type { GastroMapMarker, Store } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 type Props = {
@@ -35,7 +35,7 @@ type Props = {
   isDemo?: boolean;
 };
 
-type SubTab = 'metrics' | 'feed' | 'map' | 'promos';
+type SubTab = 'metrics' | 'tickets' | 'feed' | 'promos' | 'map';
 
 function buildDemoOverview(): {
   totals: {
@@ -217,9 +217,13 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
   // Negocio X seleccionado para inspeccionar tráfico específico (null = vista global)
   const [selectedBusinessId, setSelectedBusinessId] = useState<string | null>(null);
 
-  // Estado para "¿Qué hacemos?" y "Mapa Gastronómico" dentro de Gestionar
-  const [feedPosts, setFeedPosts] = useState<AdminFeedPost[]>(DEMO_ADMIN_FEED_POSTS);
-  const [mapMarkers, setMapMarkers] = useState<GastroMapMarker[]>(DEMO_MAP_MARKERS);
+  // Contador en vivo de tickets pendientes y marcadores del Mapa Gastronómico
+  const [pendingTicketsCount, setPendingTicketsCount] = useState<number>(() =>
+    isDemo ? DEMO_PUBLICATION_REQUESTS.filter((r) => r.status === 'pending').length : 0
+  );
+  const [mapMarkers, setMapMarkers] = useState<GastroMapMarker[]>(() =>
+    isDemo ? DEMO_MAP_MARKERS : []
+  );
 
   const loadOverview = useCallback(async () => {
     if (isDemo) {
@@ -252,14 +256,19 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
 
   useEffect(() => {
     if (isDemo) return;
-    if (subTab === 'feed') {
-      fetch('/api/feed-posts')
-        .then((r) => r.json())
-        .then((d) => {
-          if (Array.isArray(d.posts)) setFeedPosts(d.posts);
-        })
-        .catch(() => undefined);
-    } else if (subTab === 'map') {
+    fetch('/api/publication-requests?scope=admin')
+      .then((r) => r.json())
+      .then((d) => {
+        if (typeof d?.counts?.pending === 'number') {
+          setPendingTicketsCount(d.counts.pending);
+        }
+      })
+      .catch(() => undefined);
+  }, [isDemo]);
+
+  useEffect(() => {
+    if (isDemo) return;
+    if (subTab === 'map') {
       fetch('/api/map-markers')
         .then((r) => r.json())
         .then((d) => {
@@ -323,19 +332,6 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
     );
   }, [accounts, search]);
 
-  async function handleDeleteFeedPost(id: string) {
-    if (isDemo || id.startsWith('demo-')) {
-      setFeedPosts((prev) => prev.filter((p) => p.id !== id));
-      return;
-    }
-    const res = await fetch(`/api/feed-posts?id=${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
-    if (res.ok) {
-      setFeedPosts((prev) => prev.filter((p) => p.id !== id));
-    }
-  }
-
   async function handleDeleteMapMarker(id: string) {
     if (isDemo || id.startsWith('demo-')) {
       setMapMarkers((prev) => prev.filter((m) => m.id !== id));
@@ -368,6 +364,32 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
 
           <button
             type="button"
+            onClick={() => setSubTab('tickets')}
+            className={cn(
+              'btn h-9 px-3 sm:px-4 text-xs font-semibold',
+              subTab === 'tickets'
+                ? 'bg-ink text-white'
+                : 'text-muted hover:bg-canvas hover:text-ink'
+            )}
+          >
+            <Inbox className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Solicitudes</span>
+            {pendingTicketsCount > 0 && (
+              <span
+                className={cn(
+                  'ml-0.5 inline-flex h-4.5 min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-extrabold tabular-nums',
+                  subTab === 'tickets'
+                    ? 'bg-amber-400 text-neutral-950'
+                    : 'bg-rose-600 text-white'
+                )}
+              >
+                {pendingTicketsCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSubTab('feed')}
             className={cn(
               'btn h-9 px-3 sm:px-4 text-xs font-semibold',
@@ -380,18 +402,6 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
 
           <button
             type="button"
-            onClick={() => setSubTab('map')}
-            className={cn(
-              'btn h-9 px-3 sm:px-4 text-xs font-semibold',
-              subTab === 'map' ? 'bg-ink text-white' : 'text-muted hover:bg-canvas hover:text-ink'
-            )}
-          >
-            <MapIcon className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Mapa Ghibli</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setSubTab('promos')}
             className={cn(
               'btn h-9 px-3 sm:px-4 text-xs font-semibold',
@@ -399,7 +409,19 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
             )}
           >
             <Flame className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Muro de Promos</span>
+            <span className="truncate">Explorar</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('map')}
+            className={cn(
+              'btn col-span-2 sm:col-span-1 h-9 px-3 sm:px-4 text-xs font-semibold',
+              subTab === 'map' ? 'bg-ink text-white' : 'text-muted hover:bg-canvas hover:text-ink'
+            )}
+          >
+            <MapIcon className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Mapa</span>
           </button>
         </div>
 
@@ -743,53 +765,28 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
       )}
 
       {/* =======================================================================
-          SUB-TAB 2: FEED "¿QUÉ HACEMOS?" (HASTA 3 FOTOS)
+          SUB-TABS DE PUBLICACIONES UNIFICADAS: SOLICITUDES, ¿QUÉ HACEMOS? Y EXPLORAR
          ======================================================================= */}
-      {subTab === 'feed' && (
-        <div className="mx-auto max-w-2xl space-y-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-bold text-ink">Publicaciones · ¿Qué hacemos?</h3>
-              <p className="text-xs text-muted">Hasta 3 fotos por publicación.</p>
-            </div>
-            <Link
-              href="/que-hacemos"
-              target="_blank"
-              className="btn-secondary h-8 px-3 text-xs font-semibold"
-            >
-              Abrir feed <ExternalLink className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-
-          <AdminFeedComposer
-            userId={userId}
-            isDemo={isDemo}
-            onPublished={(post) => setFeedPosts((prev) => [post, ...prev])}
-          />
-
-          <div className="space-y-4">
-            {feedPosts.map((p) => (
-              <FeedPostCard
-                key={p.id}
-                post={p}
-                isAdmin={true}
-                onDelete={handleDeleteFeedPost}
-              />
-            ))}
-          </div>
-        </div>
+      {(subTab === 'tickets' || subTab === 'feed' || subTab === 'promos') && (
+        <PublicationsControlCenter
+          section={subTab}
+          stores={stores}
+          userId={userId}
+          isDemo={isDemo}
+          onPendingCountChange={setPendingTicketsCount}
+        />
       )}
 
       {/* =======================================================================
-          SUB-TAB 3: MAPA GASTRONÓMICO (PINES GHIBLI)
+          SUB-TAB: MAPA GASTRONÓMICO (PINES GHIBLI)
          ======================================================================= */}
       {subTab === 'map' && (
         <div className="space-y-4">
           <div className="card flex flex-wrap items-center justify-between gap-3 p-5">
             <div>
-              <h3 className="text-base font-bold text-ink">Mapa Gastronómico · Pines Ghibli</h3>
+              <h3 className="text-base font-bold text-ink">Mapa Gastronómico</h3>
               <p className="text-xs text-muted">
-                Abrí el mapa interactivo para hacer clic sobre cualquier calle y colocar emojis estilo Ghibli.
+                Abrí el mapa interactivo para hacer clic sobre cualquier calle y colocar pines gastronómicos.
               </p>
             </div>
             <Link href="/mapa" className="btn-primary h-10 px-4 text-xs">
@@ -824,13 +821,6 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
             ))}
           </div>
         </div>
-      )}
-
-      {/* =======================================================================
-          SUB-TAB 4: MURO DE PROMOS (15 DÍAS)
-         ======================================================================= */}
-      {subTab === 'promos' && (
-        <PromoFeedManager stores={stores} userId={userId} isDemo={isDemo} />
       )}
     </div>
   );

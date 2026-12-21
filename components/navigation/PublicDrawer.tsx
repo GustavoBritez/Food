@@ -25,7 +25,7 @@ const NAV_ITEMS = [
   {
     href: '/mapa',
     label: 'Mapa Gastronómico',
-    badge: 'Ghibli',
+    badge: null,
     icon: MapIcon,
   },
   {
@@ -48,11 +48,6 @@ const NAV_ITEMS = [
   },
 ];
 
-/**
- * Menú hamburguesa lateral minimalista disponible en Web y PWA
- * (Portada, Menú Principal, Mapa Gastronómico y ¿Qué hacemos?).
- * Se monta vía React Portal en document.body para escapar de headers con backdrop-blur.
- */
 export function PublicDrawer({ variant = 'light' }: Props) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);

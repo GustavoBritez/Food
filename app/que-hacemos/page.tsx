@@ -13,11 +13,12 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic';
 
 export default async function QueHacemosPage() {
-  let posts: AdminFeedPost[] = DEMO_ADMIN_FEED_POSTS;
+  const hasSupabase = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  let posts: AdminFeedPost[] = hasSupabase ? [] : DEMO_ADMIN_FEED_POSTS;
   let isAdmin = false;
   let userId: string | null = null;
 
-  if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
+  if (hasSupabase) {
     try {
       const supabase = createClient();
       const {
@@ -29,15 +30,26 @@ export default async function QueHacemosPage() {
 
       const { data, error } = await supabase
         .from('admin_feed_posts')
-        .select('id, title, content, image_urls, author_label, created_at')
+        .select(
+          'id, title, content, image_urls, author_label, store_id, store_name, store_slug, store_whatsapp, store_logo_url, cta_label, badge_text, promo_price, is_pinned, is_active, sort_order, created_at'
+        )
+        .eq('is_active', true)
+        .order('is_pinned', { ascending: false })
+        .order('sort_order', { ascending: true })
         .order('created_at', { ascending: false })
         .limit(50);
 
-      if (!error && data && data.length > 0) {
-        posts = data as AdminFeedPost[];
+      if (!error && data) {
+        posts = (data as AdminFeedPost[]).map((p) => ({
+          ...p,
+          promo_price:
+            p.promo_price !== null && p.promo_price !== undefined
+              ? Number(p.promo_price)
+              : null,
+        }));
       }
     } catch {
-      /* fallback demo */
+      posts = [];
     }
   }
 

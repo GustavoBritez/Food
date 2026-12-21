@@ -551,7 +551,7 @@ export function GastroMapClient({ initialMarkers, isAdmin, stores = [] }: Props)
             className="absolute bottom-6 left-4 right-4 sm:right-auto sm:w-96 z-30 rounded-3xl border border-[#3d2c24]/15 bg-white p-5 text-ink shadow-2xl animate-fade-in"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold">Nuevo punto Ghibli</h3>
+              <h3 className="text-sm font-bold">Nuevo punto gastronómico</h3>
               <button
                 type="button"
                 onClick={() => setDraftCoords(null)}

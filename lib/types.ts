@@ -141,6 +141,9 @@ export type PromoPost = {
   caption: string;
   promo_price?: number | null;
   badge_text?: string | null;
+  is_pinned?: boolean;
+  is_active?: boolean;
+  sort_order?: number;
   created_at: string;
   expires_at: string;
 };
@@ -182,7 +185,7 @@ export type GastroMapMarker = {
   created_at: string;
 };
 
-/** Publicación oficial del feed "¿Qué hacemos?" (/que-hacemos) con hasta 3 fotos */
+/** Publicación oficial del feed "¿Qué hacemos?" (/que-hacemos) con hasta 3 fotos y rotación de locales */
 export type AdminFeedPost = {
   id: string;
   title?: string | null;
@@ -190,7 +193,51 @@ export type AdminFeedPost = {
   image_urls: string[];
   storage_paths?: string[];
   author_label: string;
+  store_id?: string | null;
+  store_name?: string | null;
+  store_slug?: string | null;
+  store_whatsapp?: string | null;
+  store_logo_url?: string | null;
+  cta_label?: string | null;
+  badge_text?: string | null;
+  promo_price?: number | null;
+  is_pinned?: boolean;
+  is_active?: boolean;
+  sort_order?: number;
   created_at: string;
+  updated_at?: string;
+};
+
+export type PublicationTargetFeed = 'explorar' | 'que_hacemos' | 'ambos';
+export type PublicationRequestStatus = 'pending' | 'approved' | 'rejected';
+
+/** Ticket / Solicitud enviada por un local (ej. Dulcea Cafe) para publicar en Explorar o ¿Qué hacemos? */
+export type PublicationRequest = {
+  id: string;
+  store_id: string;
+  created_by: string;
+  target_feed: PublicationTargetFeed;
+  title?: string | null;
+  caption: string;
+  image_urls: string[];
+  storage_paths?: string[];
+  promo_price?: number | null;
+  badge_text?: string | null;
+  status: PublicationRequestStatus;
+  admin_notes?: string | null;
+  reviewed_at?: string | null;
+  reviewed_by?: string | null;
+  published_promo_id?: string | null;
+  published_feed_id?: string | null;
+  created_at: string;
+  /** Datos enriquecidos del local al listar tickets */
+  store?: {
+    id: string;
+    name: string;
+    slug: string;
+    whatsapp: string;
+    logo_url: string | null;
+  } | null;
 };
 
 

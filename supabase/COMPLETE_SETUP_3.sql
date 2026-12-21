@@ -1145,5 +1145,145 @@ create policy "admin_feed_posts: lectura publica" on public.admin_feed_posts
   using (true);
 
 -- =============================================================================
+-- 10. ROTACIÓN AVANZADA DE PUBLICACIONES (EXPLORAR + ¿QUÉ HACEMOS?) Y TICKETS DE LOCALES
+-- =============================================================================
+
+alter table public.admin_feed_posts
+  add column if not exists store_id uuid references public.stores(id) on delete set null,
+  add column if not exists store_name text check (store_name is null or char_length(store_name) <= 80),
+  add column if not exists store_slug text check (store_slug is null or char_length(store_slug) <= 60),
+  add column if not exists store_whatsapp text check (store_whatsapp is null or store_whatsapp ~ '^[0-9]{8,15}$'),
+  add column if not exists store_logo_url text check (store_logo_url is null or (store_logo_url ~ '^https://[^\s]+$' and char_length(store_logo_url) <= 500)),
+  add column if not exists cta_label text check (cta_label is null or char_length(cta_label) <= 40),
+  add column if not exists badge_text text check (badge_text is null or char_length(badge_text) <= 30),
+  add column if not exists promo_price numeric(12, 2) check (promo_price is null or promo_price >= 0),
+  add column if not exists is_pinned boolean not null default false,
+  add column if not exists is_active boolean not null default true,
+  add column if not exists sort_order int not null default 0,
+  add column if not exists updated_at timestamptz not null default now();
+
+create index if not exists admin_feed_posts_rotation_idx
+  on public.admin_feed_posts (is_active, is_pinned desc, sort_order asc, created_at desc);
+
+create index if not exists admin_feed_posts_store_id_idx
+  on public.admin_feed_posts (store_id);
+
+drop policy if exists "admin_feed_posts: lectura publica" on public.admin_feed_posts;
+create policy "admin_feed_posts: lectura publica" on public.admin_feed_posts
+  for select to anon, authenticated
+  using (is_active = true);
+
+alter table public.promo_posts
+  add column if not exists is_pinned boolean not null default false,
+  add column if not exists is_active boolean not null default true,
+  add column if not exists sort_order int not null default 0;
+
+create index if not exists promo_posts_rotation_idx
+  on public.promo_posts (is_active, expires_at desc, is_pinned desc, sort_order asc, created_at desc);
+
+drop policy if exists "promo_posts: lectura publica vigentes" on public.promo_posts;
+create policy "promo_posts: lectura publica vigentes" on public.promo_posts
+  for select to anon, authenticated
+  using (is_active = true and expires_at > now());
+
+create table if not exists public.publication_requests (
+  id                  uuid primary key default gen_random_uuid(),
+  store_id            uuid not null references public.stores(id) on delete cascade,
+  created_by          uuid not null references auth.users(id) on delete cascade default auth.uid(),
+  target_feed         text not null default 'explorar'
+    check (target_feed in ('explorar', 'que_hacemos', 'ambos')),
+  title               text check (title is null or char_length(title) <= 120),
+  caption             text not null check (char_length(caption) between 1 and 1000),
+  image_urls          text[] not null default '{}'
+    check (cardinality(image_urls) between 1 and 3 and public.all_https_urls(image_urls)),
+  storage_paths       text[] not null default '{}'
+    check (cardinality(storage_paths) <= 3),
+  promo_price         numeric(12, 2) check (promo_price is null or promo_price >= 0),
+  badge_text          text check (badge_text is null or char_length(badge_text) <= 30),
+  status              text not null default 'pending'
+    check (status in ('pending', 'approved', 'rejected')),
+  admin_notes         text check (admin_notes is null or char_length(admin_notes) <= 500),
+  reviewed_at         timestamptz,
+  reviewed_by         uuid references auth.users(id) on delete set null,
+  published_promo_id  uuid references public.promo_posts(id) on delete set null,
+  published_feed_id   uuid references public.admin_feed_posts(id) on delete set null,
+  created_at          timestamptz not null default now()
+);
+
+create index if not exists publication_requests_status_created_idx
+  on public.publication_requests (status, created_at desc);
+
+create index if not exists publication_requests_owner_created_idx
+  on public.publication_requests (created_by, created_at desc);
+
+create index if not exists publication_requests_store_id_idx
+  on public.publication_requests (store_id);
+
+create index if not exists publication_requests_published_promo_idx
+  on public.publication_requests (published_promo_id);
+
+create index if not exists publication_requests_published_feed_idx
+  on public.publication_requests (published_feed_id);
+
+alter table public.publication_requests enable row level security;
+
+revoke all on table public.publication_requests from anon, authenticated;
+grant select, insert, delete on table public.publication_requests to authenticated;
+grant all on table public.publication_requests to service_role;
+
+drop policy if exists "publication_requests: lectura del dueño" on public.publication_requests;
+create policy "publication_requests: lectura del dueño" on public.publication_requests
+  for select to authenticated
+  using (created_by = (select auth.uid()));
+
+drop policy if exists "publication_requests: alta del dueño" on public.publication_requests;
+create policy "publication_requests: alta del dueño" on public.publication_requests
+  for insert to authenticated
+  with check (
+    created_by = (select auth.uid())
+    and public.is_store_owner(store_id)
+    and status = 'pending'
+    and reviewed_at is null
+    and reviewed_by is null
+    and published_promo_id is null
+    and published_feed_id is null
+  );
+
+drop policy if exists "publication_requests: cancelar pendiente del dueño" on public.publication_requests;
+create policy "publication_requests: cancelar pendiente del dueño" on public.publication_requests
+  for delete to authenticated
+  using (created_by = (select auth.uid()) and status = 'pending');
+
+create or replace function public.all_https_urls(urls text[])
+returns boolean
+language sql
+immutable
+set search_path = public
+as $$
+  select coalesce(bool_and(u ~ '^https://[^\s]+$' and char_length(u) <= 500), true)
+  from unnest(urls) as u;
+$$;
+
+revoke all on function public.cleanup_expired_promo_posts() from public, anon, authenticated;
+grant execute on function public.cleanup_expired_promo_posts() to service_role;
+
+revoke all on function public.expire_overdue_subscriptions() from public, anon, authenticated;
+grant execute on function public.expire_overdue_subscriptions() to service_role;
+
+revoke all on function public.current_user_has_active_store() from public, anon;
+grant execute on function public.current_user_has_active_store() to authenticated, service_role;
+
+revoke all on function public.is_store_owner(uuid) from public, anon;
+grant execute on function public.is_store_owner(uuid) to authenticated, service_role;
+
+revoke all on function public.is_store_owner_active(uuid) from public, anon;
+grant execute on function public.is_store_owner_active(uuid) to authenticated, service_role;
+
+create index if not exists admin_feed_posts_created_by_idx on public.admin_feed_posts (created_by);
+create index if not exists publication_requests_reviewed_by_idx on public.publication_requests (reviewed_by);
+create index if not exists gastro_map_markers_store_id_idx on public.gastro_map_markers (store_id);
+create index if not exists gastro_map_markers_created_by_idx on public.gastro_map_markers (created_by);
+
+-- =============================================================================
 -- ¡FIN DEL SCRIPT! Todo configurado y blindado exitosamente.
 -- =============================================================================

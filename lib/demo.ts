@@ -4,6 +4,7 @@ import type {
   GastroMapMarker,
   Product,
   PromoPost,
+  PublicationRequest,
   PublicStore,
 } from './types';
 
@@ -271,6 +272,33 @@ export const DEMO_ADMIN_FEED_POSTS: AdminFeedPost[] = [
     ],
     author_label: 'Carta App',
     created_at: new Date(Date.now() - 86_400_000).toISOString(),
+  },
+];
+
+export const DEMO_PUBLICATION_REQUESTS: PublicationRequest[] = [
+  {
+    id: 'demo-req-1',
+    store_id: 'demo-store',
+    created_by: 'demo-user',
+    target_feed: 'ambos',
+    title: 'Merienda 2x1 en Cafetería de Especialidad',
+    caption:
+      'Todos los martes y jueves de 16 a 19 hs: 2x1 en Flat White + laminado artesanal a elección.',
+    image_urls: [
+      'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=1080&q=80',
+    ],
+    promo_price: 8900,
+    badge_text: '2x1 MERIENDA',
+    status: 'pending',
+    admin_notes: null,
+    created_at: new Date(Date.now() - 3_600_000).toISOString(),
+    store: {
+      id: 'demo-store',
+      name: 'Restaurante de Prueba',
+      slug: 'demo',
+      whatsapp: '5491128989237',
+      logo_url: null,
+    },
   },
 ];
 

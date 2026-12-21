@@ -10,7 +10,7 @@ import {
 import { createPublicClient } from '@/lib/supabase/public';
 import type { DirectoryStore, Product, PromoPost, PublicStore } from '@/lib/types';
 
-export const revalidate = 3600;
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Menú Principal · Bares, Food Trucks y Promos · Carta App',
@@ -41,7 +41,10 @@ export default async function MenuPrincipalPage({ searchParams }: Props) {
         supabase
           .from('promo_posts')
           .select('*')
+          .eq('is_active', true)
           .gt('expires_at', nowIso)
+          .order('is_pinned', { ascending: false })
+          .order('sort_order', { ascending: true })
           .order('created_at', { ascending: false })
           .limit(60),
         supabase
@@ -122,12 +125,14 @@ export default async function MenuPrincipalPage({ searchParams }: Props) {
     }
   }
 
-  // Fallback a datos Demo si aún no hay locales o promos reales en Supabase
-  if (posts.length === 0) {
+  // Fallback a datos Demo únicamente cuando Supabase no está configurado (entorno local sin BD)
+  const hasSupabase = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL);
+
+  if (!hasSupabase && posts.length === 0) {
     posts = DEMO_PROMO_POSTS;
   }
 
-  if (directoryStores.length === 0) {
+  if (!hasSupabase && directoryStores.length === 0) {
     directoryStores = [
       {
         ...DEMO_STORE,

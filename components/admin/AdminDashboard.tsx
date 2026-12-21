@@ -8,6 +8,7 @@ import {
   FileText,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   QrCode,
   Settings,
   Smartphone,
@@ -21,6 +22,7 @@ import { CatalogManager } from './CatalogManager';
 import { CategoryModal } from './CategoryModal';
 import { ProductModal } from './ProductModal';
 import { QrModal } from './QrModal';
+import { StorePromoRequestPanel } from './StorePromoRequestPanel';
 import { StoreSettings } from './StoreSettings';
 import { SubscriptionBanner } from './SubscriptionBanner';
 import { SuperAdminPanel } from './SuperAdminPanel';
@@ -74,7 +76,7 @@ export function AdminDashboard({
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [defaultCategoryId, setDefaultCategoryId] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'menu' | 'settings' | 'manage'>('menu');
+  const [activeTab, setActiveTab] = useState<'menu' | 'settings' | 'requests' | 'manage'>('menu');
   const [showPreviewMobile, setShowPreviewMobile] = useState(false);
   const [previewDraft, setPreviewDraft] = useState<Partial<Store>>({});
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -495,7 +497,7 @@ export function AdminDashboard({
           <nav
             className={cn(
               'grid w-full gap-1 rounded-2xl bg-canvas p-1 sm:flex sm:w-auto',
-              isSuperAdmin ? 'grid-cols-3' : 'grid-cols-2'
+              isSuperAdmin ? 'grid-cols-2' : 'grid-cols-3'
             )}
           >
             <button
@@ -523,7 +525,21 @@ export function AdminDashboard({
               )}
             >
               <Settings className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">Datos del Local</span>
+              <span className="truncate">Local</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('requests')}
+              className={cn(
+                'btn h-8.5 rounded-xl px-3 text-xs font-semibold',
+                activeTab === 'requests'
+                  ? 'bg-white text-ink shadow-sm'
+                  : 'text-muted hover:text-ink'
+              )}
+            >
+              <Megaphone className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Promocionar</span>
             </button>
 
             {isSuperAdmin && (
@@ -622,6 +638,13 @@ export function AdminDashboard({
                   onUpdate={handleStoreUpdated}
                   onPreviewDraft={setPreviewDraft}
                   onDeleteBranch={handleDeleteBranch}
+                />
+              ) : activeTab === 'requests' ? (
+                <StorePromoRequestPanel
+                  activeStore={activeStore}
+                  stores={stores}
+                  userId={userId}
+                  isDemo={isDemo}
                 />
               ) : (
                 <CatalogManager
