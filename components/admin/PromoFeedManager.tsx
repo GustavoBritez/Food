@@ -262,7 +262,7 @@ export function PromoFeedManager({ stores, userId, isDemo }: Props) {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 space-y-5">
       {/* Banner de Control FinOps: Autodestrucción 15 Días */}
       <div className="rounded-3xl border border-fuchsia-500/20 bg-gradient-to-r from-fuchsia-500/[0.06] via-rose-500/[0.06] to-amber-500/[0.06] p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -309,7 +309,7 @@ export function PromoFeedManager({ stores, userId, isDemo }: Props) {
       </div>
 
       {/* Formulario para Publicar Nueva Promo */}
-      <div className="card p-6 sm:p-7">
+      <div className="card w-full min-w-0 overflow-hidden p-4 sm:p-6">
         <h3 className="text-lg font-semibold tracking-tight flex items-center gap-2">
           <Sparkles className="h-5 w-5 text-rose-500" /> Publicar Nueva Promoción (Vigente por 15 días)
         </h3>
@@ -327,7 +327,7 @@ export function PromoFeedManager({ stores, userId, isDemo }: Props) {
               id="promo-store-select"
               value={selectedStoreId}
               onChange={(e) => setSelectedStoreId(e.target.value)}
-              className="input font-medium"
+              className="input min-w-0 truncate font-medium"
             >
               {allStores.map((s) => (
                 <option key={s.id} value={s.id}>

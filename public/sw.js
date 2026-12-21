@@ -4,7 +4,7 @@
  * Las páginas (/p/[slug], /, /admin) van siempre por Network-First para garantizar precios al día.
  */
 
-const CACHE_NAME = 'cartaapp-v2';
+const CACHE_NAME = 'cartaapp-v3';
 const PRECACHE_URLS = [
   '/manifest.webmanifest',
   '/icons/icon-192.png',

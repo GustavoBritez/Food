@@ -115,6 +115,7 @@ export function resolveSafeSiteUrl(req?: Request): string {
     process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
   ]
     .map((v) => v?.trim().replace(/^["']|["']$/g, '').replace(/\/+$/, ''))
+    .map((v) => (v && v.includes('food-sand-alpha.vercel.app') ? 'https://www.cartaapp.com.ar' : v))
     .filter((v): v is string => Boolean(v));
 
   // Preferir siempre una URL HTTPS no-localhost cuando exista

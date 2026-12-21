@@ -10,12 +10,32 @@ type CookieToSet = {
   options: CookieOptions;
 };
 
+const CANONICAL_PROD_ORIGIN = 'https://www.cartaapp.com.ar';
+const LEGACY_VERCEL_HOSTS = new Set(['food-sand-alpha.vercel.app']);
+
 /**
- * Refresca la sesión de Supabase y protege /admin.
- * Solo corre en las rutas del matcher: el menú público (/p/*) no pasa por acá.
+ * Redirige dominios viejos (food-sand-alpha.vercel.app) al dominio oficial www.cartaapp.com.ar,
+ * refresca la sesión de Supabase y protege /admin.
  */
 export async function middleware(request: NextRequest) {
-  const { pathname, searchParams } = request.nextUrl;
+  const { pathname, searchParams, search, hostname } = request.nextUrl;
+
+  // 0. Redirección canónica inmediata desde food-sand-alpha.vercel.app hacia www.cartaapp.com.ar
+  // Preserva pathname y query string (incluyendo ?code=... de Magic Links de Supabase)
+  if (LEGACY_VERCEL_HOSTS.has(hostname.toLowerCase())) {
+    const targetOrigin = (process.env.NEXT_PUBLIC_SITE_URL || CANONICAL_PROD_ORIGIN)
+      .trim()
+      .replace(/\/+$/, '');
+    const safeOrigin = targetOrigin.includes('food-sand-alpha.vercel.app')
+      ? CANONICAL_PROD_ORIGIN
+      : targetOrigin;
+    return NextResponse.redirect(`${safeOrigin}${pathname}${search}`, 308);
+  }
+
+  // Si es la portada pública "/" en el dominio oficial, salimos sin tocar Supabase Auth
+  if (pathname === '/') {
+    return NextResponse.next();
+  }
 
   // 1. Endpoints públicos sin sesión de usuario (ahorra lecturas de Auth en cada visita a cartas)
   if (
@@ -78,5 +98,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/admin/:path*', '/login', '/auth/:path*', '/api/:path*'],
+  matcher: ['/', '/admin/:path*', '/login', '/auth/:path*', '/api/:path*'],
 };

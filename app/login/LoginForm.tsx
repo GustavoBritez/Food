@@ -36,10 +36,14 @@ export function LoginForm({ next, error }: { next: string; error?: string }) {
     setMessage('');
 
     const supabase = createClient();
+    const currentOrigin =
+      window.location.hostname.toLowerCase() === 'food-sand-alpha.vercel.app'
+        ? 'https://www.cartaapp.com.ar'
+        : window.location.origin;
     const { error } = await supabase.auth.signInWithOtp({
       email: value,
       options: {
-        emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`,
+        emailRedirectTo: `${currentOrigin}/auth/callback?next=${encodeURIComponent(next)}`,
         shouldCreateUser: true,
       },
     });

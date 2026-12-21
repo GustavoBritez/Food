@@ -17,13 +17,43 @@ alter table public.stores
 alter table public.stores alter column subscription_status set default 'active';
 alter table public.stores alter column plan_type set default 'free';
 
--- Migrar locales principales inactivos o con trial vencido al nuevo plan Free activo
+-- Dar de baja automáticamente planes pagos (monthly/yearly) o trials cuya fecha current_period_end ya venció,
+-- y migrar locales principales inactivos al Plan Free activo
 update public.stores
    set subscription_status = 'active',
-       plan_type = coalesce(plan_type, 'free')
+       plan_type = 'free',
+       current_period_end = null
  where parent_store_id is null
-   and (subscription_status in ('inactive', 'past_due', 'canceled', 'unpaid')
-        or (plan_type = 'trial' and current_period_end is not null and current_period_end <= now()));
+   and (
+     subscription_status in ('inactive', 'past_due', 'canceled', 'unpaid')
+     or (plan_type in ('trial', 'monthly', 'yearly') and current_period_end is not null and current_period_end <= now())
+   );
+
+-- Función SQL reutilizable para caducar automáticamente planes vencidos sin renovación
+create or replace function public.expire_overdue_subscriptions()
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_count int := 0;
+begin
+  with expired as (
+    update public.stores
+       set subscription_status = 'active',
+           plan_type = 'free',
+           current_period_end = null
+     where parent_store_id is null
+       and plan_type in ('trial', 'monthly', 'yearly')
+       and current_period_end is not null
+       and current_period_end <= now()
+    returning id
+  )
+  select count(*) into v_count from expired;
+  return v_count;
+end;
+$$;
 
 -- Ampliar slugs reservados para las nuevas rutas públicas
 alter table public.stores drop constraint if exists stores_slug_not_reserved;

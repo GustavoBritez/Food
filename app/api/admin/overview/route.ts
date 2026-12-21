@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireSuperAdmin } from '@/lib/auth/admin';
 import { getEffectivePlanTier, isStorePubliclyActive } from '@/lib/billing/entitlements';
+import { bulkExpireOverdueSubscriptions } from '@/lib/billing/syncExpiration';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Store } from '@/lib/types';
 
@@ -72,6 +73,9 @@ export async function GET(req: Request) {
     const sinceIso = new Date(Date.now() - days * 86_400_000).toISOString();
 
     const admin = createAdminClient();
+
+    // Dar de baja automáticamente planes pagos vencidos antes de listar cuentas
+    await bulkExpireOverdueSubscriptions(admin);
 
     const [usersRes, storesRes, visitsRes] = await Promise.all([
       admin.auth.admin.listUsers({ page: 1, perPage: 1000 }).catch(() => ({ data: { users: [] } })),

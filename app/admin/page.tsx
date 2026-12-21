@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { DEMO_CATEGORIES, DEMO_PRODUCTS, DEMO_STORE } from '@/lib/demo';
 import { isSuperAdminUser } from '@/lib/auth/admin';
-import { createAdminClient } from '@/lib/supabase/admin';
+import { syncExpiredStoreSubscription } from '@/lib/billing/syncExpiration';
 import { createClient } from '@/lib/supabase/server';
 import { AdminClientWrapper } from './AdminClientWrapper';
 import type { Category, Product, Store } from '@/lib/types';
@@ -81,7 +81,7 @@ export default async function AdminPage({ searchParams }: Props) {
         initialProducts={DEMO_PRODUCTS}
         userId="demo-user"
         userEmail="demo@cartaapp.com"
-        isSuperAdmin={true}
+        isSuperAdmin={false}
       />
     );
   }
@@ -106,26 +106,14 @@ export default async function AdminPage({ searchParams }: Props) {
     .order('created_at', { ascending: true });
 
   const stores = (storesData ?? []) as Store[];
-  let mainStore = stores.find((s) => !s.parent_store_id) || stores[0] || null;
+  const rawMainStore = stores.find((s) => !s.parent_store_id) || stores[0] || null;
 
-  // Auto-migración silenciosa a Freemium: si una tienda principal legada quedó en 'inactive', se habilita gratis
-  if (mainStore && !mainStore.parent_store_id && mainStore.subscription_status === 'inactive') {
-    try {
-      const admin = createAdminClient();
-      const { data: healed } = await admin
-        .from('stores')
-        .update({ subscription_status: 'active', plan_type: 'free', current_period_end: null })
-        .eq('id', mainStore.id)
-        .select('*')
-        .maybeSingle();
-      if (healed) {
-        mainStore = healed as Store;
-        const idx = stores.findIndex((s) => s.id === healed.id);
-        if (idx >= 0) stores[idx] = mainStore;
-      }
-    } catch {
-      /* fallback si aún no hay SUPABASE_SERVICE_ROLE_KEY en local */
-    }
+  // Baja automática inmediata si el plan Mensual/Anual ya venció y no se renovó
+  const { store: syncedMainStore, expiredNotice } = await syncExpiredStoreSubscription(rawMainStore);
+  const mainStore = syncedMainStore;
+  if (mainStore) {
+    const idx = stores.findIndex((s) => s.id === mainStore.id);
+    if (idx >= 0) stores[idx] = mainStore;
   }
 
   let categories: Category[] = [];
@@ -162,6 +150,7 @@ export default async function AdminPage({ searchParams }: Props) {
       userId={user.id}
       userEmail={user.email ?? undefined}
       isSuperAdmin={isSuperAdmin}
+      expiredNotice={expiredNotice}
     />
   );
 }

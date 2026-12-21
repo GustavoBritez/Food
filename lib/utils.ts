@@ -91,12 +91,19 @@ export function formatWhatsappDisplay(value: string) {
   return d ? `+${d}` : '';
 }
 
-/** URL pública del sitio, la que va dentro del QR */
+/** URL pública oficial del sitio (evita apuntar al dominio legado food-sand-alpha.vercel.app) */
 export function getSiteUrl() {
-  const fromEnv = process.env.NEXT_PUBLIC_SITE_URL;
-  if (fromEnv) return fromEnv.replace(/\/+$/, '');
-  if (typeof window !== 'undefined') return window.location.origin;
-  return 'http://localhost:3000';
+  const fromEnv = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, '');
+  if (fromEnv && !fromEnv.includes('food-sand-alpha.vercel.app')) {
+    return fromEnv;
+  }
+  if (typeof window !== 'undefined') {
+    if (window.location.hostname.toLowerCase() === 'food-sand-alpha.vercel.app') {
+      return 'https://www.cartaapp.com.ar';
+    }
+    return window.location.origin;
+  }
+  return 'https://www.cartaapp.com.ar';
 }
 
 export function menuUrl(slug: string) {

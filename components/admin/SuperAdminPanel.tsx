@@ -350,52 +350,56 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
   }
 
   return (
-    <div className="space-y-6 animate-fade-in">
-      {/* Navegación interna minimalista de Gestionar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-black/[0.06] bg-white p-3 shadow-soft">
-        <div className="flex flex-wrap items-center gap-1.5">
+    <div className="w-full min-w-0 space-y-5 animate-fade-in">
+      {/* Navegación interna minimalista y centrada de Gestionar */}
+      <div className="flex flex-col gap-2.5 rounded-3xl border border-black/[0.06] bg-white p-2.5 shadow-soft sm:flex-row sm:items-center sm:justify-between">
+        <div className="grid w-full grid-cols-2 gap-1 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-1.5">
           <button
             type="button"
             onClick={() => setSubTab('metrics')}
             className={cn(
-              'btn h-9 px-4 text-xs font-semibold',
+              'btn h-9 px-3 sm:px-4 text-xs font-semibold',
               subTab === 'metrics' ? 'bg-ink text-white' : 'text-muted hover:bg-canvas hover:text-ink'
             )}
           >
-            <BarChart3 className="h-3.5 w-3.5" /> Cuentas y Tráfico
+            <BarChart3 className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Cuentas y Tráfico</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSubTab('feed')}
             className={cn(
-              'btn h-9 px-4 text-xs font-semibold',
+              'btn h-9 px-3 sm:px-4 text-xs font-semibold',
               subTab === 'feed' ? 'bg-ink text-white' : 'text-muted hover:bg-canvas hover:text-ink'
             )}
           >
-            <Sparkles className="h-3.5 w-3.5" /> ¿Qué hacemos?
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">¿Qué hacemos?</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSubTab('map')}
             className={cn(
-              'btn h-9 px-4 text-xs font-semibold',
+              'btn h-9 px-3 sm:px-4 text-xs font-semibold',
               subTab === 'map' ? 'bg-ink text-white' : 'text-muted hover:bg-canvas hover:text-ink'
             )}
           >
-            <MapIcon className="h-3.5 w-3.5" /> Mapa Gastronómico
+            <MapIcon className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Mapa Ghibli</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSubTab('promos')}
             className={cn(
-              'btn h-9 px-4 text-xs font-semibold',
+              'btn h-9 px-3 sm:px-4 text-xs font-semibold',
               subTab === 'promos' ? 'bg-ink text-white' : 'text-muted hover:bg-canvas hover:text-ink'
             )}
           >
-            <Flame className="h-3.5 w-3.5" /> Promos 15d
+            <Flame className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Muro de Promos</span>
           </button>
         </div>
 

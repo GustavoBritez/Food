@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
   Code2,
   Loader2,
   Mail,
@@ -18,6 +19,7 @@ import {
   getEffectivePlanTier,
   getStoreAllowance,
 } from '@/lib/billing/entitlements';
+import type { ExpiredSubscriptionNotice } from '@/lib/billing/syncExpiration';
 import { MERCADOPAGO_PLANS, type PlanId } from '@/lib/mercadopago';
 import { whatsappUrl } from '@/lib/order';
 import type { Store } from '@/lib/types';
@@ -25,6 +27,7 @@ import type { Store } from '@/lib/types';
 type Props = {
   store: Store;
   branchesCount?: number;
+  expiredNotice?: ExpiredSubscriptionNotice | null;
 };
 
 const DEV_WHATSAPP =
@@ -32,7 +35,11 @@ const DEV_WHATSAPP =
 const DEV_EMAIL =
   process.env.NEXT_PUBLIC_DEV_CONTACT_EMAIL || 'desarrollo@cartaapp.com';
 
-export function SubscriptionBanner({ store, branchesCount = 0 }: Props) {
+export function SubscriptionBanner({
+  store,
+  branchesCount = 0,
+  expiredNotice = null,
+}: Props) {
   const [loadingPlan, setLoadingPlan] = useState<PlanId | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [checkingPayment, setCheckingPayment] = useState(false);
@@ -40,11 +47,30 @@ export function SubscriptionBanner({ store, branchesCount = 0 }: Props) {
   const [showDevMenu, setShowDevMenu] = useState(false);
 
   const isDemo = store.id === 'demo-store';
+  // getEffectivePlanTier verifica estrictamente current_period_end > Date.now()
   const tier = isDemo ? 'yearly' : getEffectivePlanTier(store);
   const allowance = getStoreAllowance(store, branchesCount);
   const hasDevIntegrations = isDemo || canAccessCustomIntegrations(store);
 
-  // Confirmación automática con reintento al regresar de Mercado Pago Checkout Pro
+  // Detectar si también quedó una fecha vencida en memoria antes de sincronizar
+  const rawEndMs = store.current_period_end ? new Date(store.current_period_end).getTime() : null;
+  const isLocallyExpired =
+    !isDemo &&
+    rawEndMs !== null &&
+    Number.isFinite(rawEndMs) &&
+    rawEndMs <= Date.now() &&
+    (store.plan_type === 'monthly' || store.plan_type === 'yearly' || store.plan_type === 'trial');
+
+  const expiredDateLabel = (() => {
+    const iso = expiredNotice?.expiredAt || (isLocallyExpired ? store.current_period_end : null);
+    if (!iso) return null;
+    return new Intl.DateTimeFormat('es-AR', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }).format(new Date(iso));
+  })();
+
   useEffect(() => {
     if (typeof window === 'undefined' || isDemo) return;
     const params = new URLSearchParams(window.location.search);
@@ -83,7 +109,6 @@ export function SubscriptionBanner({ store, branchesCount = 0 }: Props) {
           return;
         }
 
-        // Si Mercado Pago aún está indexando el pago en /payments/search, reintentamos hasta 2 veces
         if (attempt < 3) {
           setTimeout(() => confirmWithRetry(attempt + 1), 2200);
           return;
@@ -103,13 +128,15 @@ export function SubscriptionBanner({ store, branchesCount = 0 }: Props) {
     };
   }, [isDemo]);
 
-  const periodEndFormatted = store.current_period_end
-    ? new Intl.DateTimeFormat('es-AR', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      }).format(new Date(store.current_period_end))
-    : null;
+  // Solo mostrar fecha vigente si el plan pago realmente está activo y NO venció
+  const periodEndFormatted =
+    tier !== 'free' && store.current_period_end && rawEndMs && rawEndMs > Date.now()
+      ? new Intl.DateTimeFormat('es-AR', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+        }).format(new Date(store.current_period_end))
+      : null;
 
   async function handleCheckout(plan: PlanId) {
     setLoadingPlan(plan);
@@ -135,9 +162,9 @@ export function SubscriptionBanner({ store, branchesCount = 0 }: Props) {
 
   if (checkingPayment) {
     return (
-      <div className="flex items-center gap-3 rounded-2xl border border-sky-500/25 bg-sky-500/[0.07] px-4 py-3.5 text-sky-950 animate-fade-in">
+      <div className="flex items-center gap-3 rounded-2xl border border-sky-500/25 bg-sky-500/[0.07] px-4 py-3 text-sky-950 animate-fade-in">
         <Loader2 className="h-4 w-4 animate-spin text-[#009ee3] shrink-0" />
-        <p className="text-xs sm:text-sm font-semibold">Confirmando pago con Mercado Pago...</p>
+        <p className="text-xs font-semibold">Confirmando pago con Mercado Pago...</p>
       </div>
     );
   }
@@ -151,12 +178,31 @@ export function SubscriptionBanner({ store, branchesCount = 0 }: Props) {
   )}`;
 
   return (
-    <div className="space-y-3">
-      {/* Barra minimalista de estado Freemium / Premium */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/[0.06] bg-white px-4 py-3 shadow-soft">
-        <div className="flex flex-wrap items-center gap-2.5">
+    <div className="w-full min-w-0 space-y-2.5">
+      {/* Aviso claro cuando un plan pago caducó automáticamente por falta de renovación */}
+      {expiredDateLabel && tier === 'free' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/25 bg-amber-500/[0.08] px-3.5 py-2.5 text-xs text-amber-950 animate-fade-in">
+          <span className="flex items-center gap-2 font-medium">
+            <Clock className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+            <span>
+              Tu plan pago venció el <strong>{expiredDateLabel}</strong> y se dio de baja automáticamente. Tu 1er negocio sigue activo en <strong>Plan Free</strong>.
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowPlans(true)}
+            className="btn h-7 bg-amber-600 px-3 text-[11px] font-semibold text-white"
+          >
+            Renovar
+          </button>
+        </div>
+      )}
+
+      {/* Barra compacta de estado */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-black/[0.06] bg-white px-3.5 py-2.5 shadow-soft">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-semibold ${
               tier === 'yearly'
                 ? 'bg-emerald-500/10 text-emerald-700'
                 : tier === 'monthly'
@@ -177,34 +223,33 @@ export function SubscriptionBanner({ store, branchesCount = 0 }: Props) {
             )}
           </span>
 
-          <span className="text-xs text-muted">
+          <span className="text-[11.5px] text-muted">
             {isDemo
-              ? 'Modo Demo · Todas las funciones activas'
+              ? 'Modo Demo'
               : tier === 'free'
-              ? 'Todas las cartas desbloqueadas'
+              ? 'Todas las cartas activas'
               : `Hasta ${allowance.maxTotalStores} negocios${
-                  periodEndFormatted ? ` · Vigente al ${periodEndFormatted}` : ''
+                  periodEndFormatted ? ` · Vence ${periodEndFormatted}` : ''
                 }`}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Beneficio exclusivo Plan Anual: Contacto directo con Desarrollo */}
+        <div className="flex flex-wrap items-center gap-1.5">
           {hasDevIntegrations && (
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setShowDevMenu((v) => !v)}
-                className="btn h-8 bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700"
+                className="btn h-8 bg-emerald-600 px-3 text-[11.5px] font-semibold text-white shadow-sm hover:bg-emerald-700"
               >
                 <Code2 className="h-3.5 w-3.5" />
-                <span>Integraciones a medida</span>
+                <span>Integraciones</span>
               </button>
 
               {showDevMenu && (
-                <div className="absolute right-0 top-10 z-40 w-60 rounded-2xl border border-black/10 bg-white p-2 shadow-xl animate-fade-in">
-                  <p className="px-2.5 py-1 text-[11px] font-medium text-muted">
-                    Equipo de Desarrollo (Exclusivo Anual)
+                <div className="absolute right-0 top-9 z-40 w-56 rounded-2xl border border-black/10 bg-white p-2 shadow-xl animate-fade-in">
+                  <p className="px-2.5 py-1 text-[10.5px] font-medium text-muted">
+                    Desarrollo (Exclusivo Anual)
                   </p>
                   <a
                     href={devWhatsappHref}
@@ -229,12 +274,11 @@ export function SubscriptionBanner({ store, branchesCount = 0 }: Props) {
             </div>
           )}
 
-          {/* Botón para expandir planes si es Free o Mensual */}
           {!isDemo && tier !== 'yearly' && (
             <button
               type="button"
               onClick={() => setShowPlans((v) => !v)}
-              className="btn-secondary h-8 px-3.5 text-xs font-semibold"
+              className="btn-secondary h-8 px-3 text-[11.5px] font-semibold"
             >
               <span>{tier === 'free' ? 'Sumar negocios' : 'Pasar a Anual'}</span>
               {showPlans ? (
@@ -248,7 +292,7 @@ export function SubscriptionBanner({ store, branchesCount = 0 }: Props) {
       </div>
 
       {errorMsg && (
-        <div className="flex items-center justify-between gap-2 rounded-2xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-900 animate-fade-in">
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-900 animate-fade-in">
           <span className="flex items-center gap-2">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-600" />
             {errorMsg}
@@ -256,37 +300,36 @@ export function SubscriptionBanner({ store, branchesCount = 0 }: Props) {
           <button
             type="button"
             onClick={() => setErrorMsg(null)}
-            className="font-semibold text-red-700 hover:opacity-75"
+            className="font-semibold text-red-700"
           >
             Cerrar
           </button>
         </div>
       )}
 
-      {/* Tarjetas minimalistas de actualización */}
       {showPlans && !isDemo && tier !== 'yearly' && (
         <div
-          className={`grid gap-4 pt-1 animate-fade-in ${
-            tier === 'free' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1 max-w-md'
+          className={`grid gap-3 pt-1 animate-fade-in ${
+            tier === 'free' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 max-w-md'
           }`}
         >
           {tier === 'free' && (
-            <div className="card flex flex-col justify-between p-6">
+            <div className="card flex flex-col justify-between p-5">
               <div>
                 <div className="flex items-baseline justify-between">
-                  <h3 className="text-lg font-bold text-ink">Mensual</h3>
-                  <span className="text-xs text-muted">Multi-negocio</span>
+                  <h3 className="text-base font-bold text-ink">Mensual</h3>
+                  <span className="text-[11px] text-muted">Multi-negocio</span>
                 </div>
-                <div className="mt-3 flex items-baseline gap-1">
-                  <span className="text-3xl font-extrabold tracking-tight text-ink">
+                <div className="mt-2 flex items-baseline gap-1">
+                  <span className="text-2xl font-extrabold tracking-tight text-ink">
                     ${MERCADOPAGO_PLANS.monthly.formattedPrice}
                   </span>
                   <span className="text-xs text-muted">ARS / mes</span>
                 </div>
-                <ul className="mt-4 space-y-2 text-xs text-muted">
+                <ul className="mt-3 space-y-1.5 text-xs text-muted">
                   {MERCADOPAGO_PLANS.monthly.features.map((f) => (
                     <li key={f} className="flex items-center gap-2">
-                      <Check className="h-3.5 w-3.5 text-ink shrink-0" />
+                      <Check className="h-3.5 w-3.5 shrink-0 text-ink" />
                       <span>{f}</span>
                     </li>
                   ))}
@@ -297,7 +340,7 @@ export function SubscriptionBanner({ store, branchesCount = 0 }: Props) {
                 type="button"
                 disabled={loadingPlan !== null}
                 onClick={() => handleCheckout('monthly')}
-                className="btn-secondary mt-6 h-10 w-full text-xs font-semibold"
+                className="btn-secondary mt-5 h-10 w-full text-xs font-semibold"
               >
                 {loadingPlan === 'monthly' ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -308,24 +351,24 @@ export function SubscriptionBanner({ store, branchesCount = 0 }: Props) {
             </div>
           )}
 
-          <div className="card relative flex flex-col justify-between border-ink/20 p-6 ring-1 ring-ink/10">
+          <div className="card relative flex flex-col justify-between border-ink/20 p-5 ring-1 ring-ink/10">
             <div>
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-lg font-bold text-ink">Anual</h3>
-                <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                <h3 className="text-base font-bold text-ink">Anual</h3>
+                <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">
                   2 meses gratis
                 </span>
               </div>
-              <div className="mt-3 flex items-baseline gap-1">
-                <span className="text-3xl font-extrabold tracking-tight text-ink">
+              <div className="mt-2 flex items-baseline gap-1">
+                <span className="text-2xl font-extrabold tracking-tight text-ink">
                   ${MERCADOPAGO_PLANS.yearly.formattedPrice}
                 </span>
                 <span className="text-xs text-muted">ARS / año</span>
               </div>
-              <ul className="mt-4 space-y-2 text-xs text-muted">
+              <ul className="mt-3 space-y-1.5 text-xs text-muted">
                 {MERCADOPAGO_PLANS.yearly.features.map((f) => (
                   <li key={f} className="flex items-start gap-2">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                    <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 mt-0.5" />
                     <span className={f.includes('Desarrollo') ? 'font-semibold text-ink' : ''}>
                       {f}
                     </span>
@@ -338,7 +381,7 @@ export function SubscriptionBanner({ store, branchesCount = 0 }: Props) {
               type="button"
               disabled={loadingPlan !== null}
               onClick={() => handleCheckout('yearly')}
-              className="btn-primary mt-6 h-10 w-full text-xs font-semibold"
+              className="btn-primary mt-5 h-10 w-full text-xs font-semibold"
             >
               {loadingPlan === 'yearly' ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

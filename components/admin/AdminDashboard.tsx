@@ -25,10 +25,11 @@ import { StoreSettings } from './StoreSettings';
 import { SubscriptionBanner } from './SubscriptionBanner';
 import { SuperAdminPanel } from './SuperAdminPanel';
 import { getStoreAllowance } from '@/lib/billing/entitlements';
+import type { ExpiredSubscriptionNotice } from '@/lib/billing/syncExpiration';
 import { removeImageByUrl } from '@/lib/storage';
 import { createClient } from '@/lib/supabase/client';
 import type { Category, CategoryDisplayMode, Product, Store } from '@/lib/types';
-import { menuUrl } from '@/lib/utils';
+import { cn, menuUrl } from '@/lib/utils';
 
 type Props = {
   initialStore: Store;
@@ -38,6 +39,7 @@ type Props = {
   userId: string;
   userEmail?: string;
   isSuperAdmin?: boolean;
+  expiredNotice?: ExpiredSubscriptionNotice | null;
 };
 
 export function AdminDashboard({
@@ -47,6 +49,7 @@ export function AdminDashboard({
   initialProducts,
   userId,
   isSuperAdmin = false,
+  expiredNotice = null,
 }: Props) {
   const [stores, setStores] = useState<Store[]>(
     initialStores && initialStores.length > 0 ? initialStores : [initialStore]
@@ -63,7 +66,6 @@ export function AdminDashboard({
   const [categories, setCategories] = useState<Category[]>(initialCategories);
   const [products, setProducts] = useState<Product[]>(initialProducts);
 
-  // Modales
   const [qrOpen, setQrOpen] = useState(false);
   const [branchModalOpen, setBranchModalOpen] = useState(false);
   const [catModalOpen, setCatModalOpen] = useState(false);
@@ -72,7 +74,6 @@ export function AdminDashboard({
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [defaultCategoryId, setDefaultCategoryId] = useState<string | null>(null);
 
-  // Secciones principales: Menú, Datos/Diseño, y apartado superior "Gestionar" (exclusivo Admin)
   const [activeTab, setActiveTab] = useState<'menu' | 'settings' | 'manage'>('menu');
   const [showPreviewMobile, setShowPreviewMobile] = useState(false);
   const [previewDraft, setPreviewDraft] = useState<Partial<Store>>({});
@@ -410,31 +411,27 @@ export function AdminDashboard({
   }
 
   return (
-    <div className="min-h-dvh bg-canvas">
-      {/* Header Minimalista */}
-      <header className="sticky top-0 z-30 border-b border-black/[0.06] bg-white/85 backdrop-blur-xl">
-        <div className="mx-auto flex h-15 max-w-7xl items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-3">
+    <div className="min-h-dvh w-full max-w-[100vw] overflow-x-hidden bg-canvas pb-[max(1.75rem,env(safe-area-inset-bottom,0px))]">
+      {/* App Bar Superior Compacta para Móvil, PWA y Desktop */}
+      <header className="sticky top-0 z-30 border-b border-black/[0.06] bg-white/90 pt-[env(safe-area-inset-top,0px)] backdrop-blur-xl">
+        <div className="mx-auto flex h-14 w-full max-w-2xl lg:max-w-6xl items-center justify-between gap-2 px-3.5 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
             <Logo />
-            <div className="hidden sm:flex sm:items-center sm:gap-2">
-              <span className="text-subtle">/</span>
-              <span className="truncate text-sm font-semibold text-ink">{activeStore.name}</span>
-              <a
-                href={`/p/${activeStore.slug}?view=catalogo`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-full bg-canvas px-2.5 py-0.5 text-xs font-medium text-muted transition hover:bg-black/5 hover:text-ink"
-              >
-                /p/{activeStore.slug} <ExternalLink className="h-3 w-3" />
-              </a>
-            </div>
+            <a
+              href={`/p/${activeStore.slug}?view=catalogo`}
+              target="_blank"
+              rel="noreferrer"
+              className="hidden md:inline-flex items-center gap-1 rounded-full bg-canvas px-2.5 py-0.5 text-xs font-medium text-muted transition hover:bg-black/5 hover:text-ink"
+            >
+              /p/{activeStore.slug} <ExternalLink className="h-3 w-3" />
+            </a>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <button
               type="button"
               onClick={() => setQrOpen(true)}
-              className="btn-primary h-9 px-3.5 text-xs"
+              className="btn-primary h-8 px-3 text-xs"
             >
               <QrCode className="h-3.5 w-3.5" />
               <span>QR</span>
@@ -444,32 +441,34 @@ export function AdminDashboard({
               href={`/p/${activeStore.slug}/pdf`}
               target="_blank"
               rel="noopener noreferrer"
-              className="btn-secondary h-9 px-3 text-xs"
+              className="icon-btn h-8 w-8 sm:w-auto sm:px-2.5 sm:bg-canvas sm:text-ink"
               title="PDF imprimible"
             >
-              <FileText className="h-3.5 w-3.5" />
-              <span>PDF</span>
+              <FileText className="h-4 w-4" />
+              <span className="hidden sm:inline sm:ml-1 sm:text-xs sm:font-medium">PDF</span>
             </a>
 
             <button
               type="button"
               onClick={copyWhatsappLink}
-              className="btn-secondary h-9 px-3 text-xs text-whatsapp-dark"
+              className="icon-btn h-8 w-8 text-whatsapp-dark"
               title="Copiar WhatsApp"
             >
               {copiedWp ? (
-                <Check className="h-3.5 w-3.5 text-whatsapp-dark" />
+                <Check className="h-4 w-4 text-whatsapp-dark" />
               ) : (
-                <WhatsAppIcon className="h-3.5 w-3.5 text-whatsapp" />
+                <WhatsAppIcon className="h-4 w-4 text-whatsapp" />
               )}
-              <span className="hidden sm:inline">{copiedWp ? 'Copiado' : 'WhatsApp'}</span>
             </button>
 
             {activeTab !== 'manage' && (
               <button
                 type="button"
                 onClick={() => setShowPreviewMobile(!showPreviewMobile)}
-                className={`icon-btn lg:hidden ${showPreviewMobile ? 'bg-ink text-white' : ''}`}
+                className={cn(
+                  'icon-btn h-8 w-8 lg:hidden',
+                  showPreviewMobile && 'bg-ink text-white hover:bg-ink hover:text-white'
+                )}
                 title="Vista previa"
               >
                 <Smartphone className="h-4 w-4" />
@@ -479,8 +478,8 @@ export function AdminDashboard({
             <form action="/auth/signout" method="POST">
               <button
                 type="submit"
-                className="icon-btn text-subtle hover:text-red-600"
-                title="Salir"
+                className="icon-btn h-8 w-8 text-subtle hover:text-red-600"
+                title="Cerrar sesión"
               >
                 <LogOut className="h-4 w-4" />
               </button>
@@ -489,52 +488,64 @@ export function AdminDashboard({
         </div>
       </header>
 
-      {/* Subnavegación + Apartado superior "Gestionar" para Administradores */}
+      {/* Subnavegación Centrada Mobile-First + Selector de Negocio */}
       <div className="border-b border-black/[0.06] bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
-          <nav className="flex flex-wrap items-center gap-1">
+        <div className="mx-auto flex w-full max-w-2xl lg:max-w-6xl flex-col gap-2 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          {/* Segmented Control Centrado */}
+          <nav
+            className={cn(
+              'grid w-full gap-1 rounded-2xl bg-canvas p-1 sm:flex sm:w-auto',
+              isSuperAdmin ? 'grid-cols-3' : 'grid-cols-2'
+            )}
+          >
             <button
               type="button"
               onClick={() => setActiveTab('menu')}
-              className={`btn h-9 px-4 text-xs font-semibold ${
+              className={cn(
+                'btn h-8.5 rounded-xl px-3 text-xs font-semibold',
                 activeTab === 'menu'
-                  ? 'bg-ink text-white'
-                  : 'text-muted hover:bg-canvas hover:text-ink'
-              }`}
+                  ? 'bg-white text-ink shadow-sm'
+                  : 'text-muted hover:text-ink'
+              )}
             >
-              <UtensilsCrossed className="h-3.5 w-3.5" /> Menú
+              <UtensilsCrossed className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Menú</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('settings')}
-              className={`btn h-9 px-4 text-xs font-semibold ${
+              className={cn(
+                'btn h-8.5 rounded-xl px-3 text-xs font-semibold',
                 activeTab === 'settings'
-                  ? 'bg-ink text-white'
-                  : 'text-muted hover:bg-canvas hover:text-ink'
-              }`}
+                  ? 'bg-white text-ink shadow-sm'
+                  : 'text-muted hover:text-ink'
+              )}
             >
-              <Settings className="h-3.5 w-3.5" /> Diseño y Datos
+              <Settings className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Datos del Local</span>
             </button>
 
             {isSuperAdmin && (
               <button
                 type="button"
                 onClick={() => setActiveTab('manage')}
-                className={`btn h-9 px-4 text-xs font-semibold ${
+                className={cn(
+                  'btn h-8.5 rounded-xl px-3 text-xs font-semibold',
                   activeTab === 'manage'
                     ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/20'
-                }`}
+                    : 'text-emerald-800 hover:bg-emerald-500/10'
+                )}
               >
-                <LayoutDashboard className="h-3.5 w-3.5" /> Gestionar
+                <LayoutDashboard className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Gestionar</span>
               </button>
             )}
           </nav>
 
-          {/* Selector de Negocio / Sucursal */}
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-2 rounded-xl border border-black/10 bg-canvas/80 px-3 py-1 text-xs">
+          {/* Selector de Negocio Centrado */}
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <div className="flex h-9 flex-1 items-center rounded-xl border border-black/10 bg-canvas/80 px-3 sm:flex-initial">
               <select
                 value={selectedStoreId}
                 onChange={(e) => {
@@ -544,9 +555,9 @@ export function AdminDashboard({
                   }
                   setSelectedStoreId(e.target.value);
                 }}
-                className="max-w-[230px] truncate bg-transparent text-xs font-semibold text-ink outline-none cursor-pointer"
+                className="w-full sm:max-w-[230px] truncate bg-transparent text-xs font-semibold text-ink outline-none cursor-pointer"
               >
-                <option value={mainStore.id}>{mainStore.name} (Principal · Gratis)</option>
+                <option value={mainStore.id}>{mainStore.name} (Principal)</option>
                 {branches.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name} (Sucursal)
@@ -554,9 +565,9 @@ export function AdminDashboard({
                 ))}
                 <option value="__NEW__">
                   {allowance.requiresBasePlanUpgrade
-                    ? '+ Sumar otro negocio (Planes)'
+                    ? '+ Sumar otro negocio'
                     : !allowance.hasAvailableBranchSlot
-                    ? '+ Sumar cupo extra ($25.000)'
+                    ? '+ Cupo extra ($25.000)'
                     : `+ Nuevo negocio (${branches.length + 1}/${allowance.maxTotalStores})`}
                 </option>
               </select>
@@ -565,7 +576,8 @@ export function AdminDashboard({
             <button
               type="button"
               onClick={copyMenuLink}
-              className="hidden sm:inline-flex items-center gap-1 text-xs text-muted hover:text-ink"
+              className="btn-secondary h-9 shrink-0 px-3 text-xs"
+              title="Copiar link de la carta"
             >
               {copiedLink ? (
                 <Check className="h-3.5 w-3.5 text-whatsapp-dark" />
@@ -578,26 +590,30 @@ export function AdminDashboard({
         </div>
       </div>
 
-      {/* Contenido Principal */}
-      <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
+      {/* Contenedor Principal Centrado y sin Overflow */}
+      <main className="mx-auto w-full max-w-2xl lg:max-w-6xl space-y-4 px-3.5 py-4 sm:px-6 sm:py-6">
         {toastMsg && (
           <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 text-xs font-semibold text-emerald-900 animate-fade-in">
             {toastMsg}
           </div>
         )}
 
-        <SubscriptionBanner store={mainStore} branchesCount={branches.length} />
+        <SubscriptionBanner
+          store={mainStore}
+          branchesCount={branches.length}
+          expiredNotice={expiredNotice}
+        />
 
-        {/* Vista de Super-Admin "Gestionar" a ancho completo */}
         {activeTab === 'manage' && isSuperAdmin ? (
           <SuperAdminPanel stores={stores} userId={userId} isDemo={isDemo} />
         ) : (
-          <div className="grid gap-8 lg:grid-cols-12">
-            {/* Columna Izquierda: Editor */}
+          <div className="grid w-full min-w-0 gap-6 lg:grid-cols-12">
+            {/* Columna Editor con min-w-0 obligatorio para impedir overflow en PWA */}
             <div
-              className={`space-y-6 ${
+              className={cn(
+                'min-w-0 w-full space-y-5 lg:col-span-7',
                 showPreviewMobile ? 'hidden lg:block' : 'block'
-              } lg:col-span-7`}
+              )}
             >
               {activeTab === 'settings' ? (
                 <StoreSettings
@@ -640,13 +656,14 @@ export function AdminDashboard({
               )}
             </div>
 
-            {/* Columna Derecha: Vista Previa */}
+            {/* Columna Vista Previa */}
             <div
-              className={`lg:col-span-5 ${
+              className={cn(
+                'min-w-0 w-full lg:col-span-5',
                 showPreviewMobile ? 'block' : 'hidden lg:block'
-              }`}
+              )}
             >
-              <div className="sticky top-24">
+              <div className="sticky top-20">
                 <div className="mb-2 flex items-center justify-between px-2">
                   <span className="text-xs font-semibold text-subtle">Vista previa</span>
                   <a
@@ -655,12 +672,12 @@ export function AdminDashboard({
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-ink"
                   >
-                    Abrir <ExternalLink className="h-3 w-3" />
+                    Abrir carta <ExternalLink className="h-3 w-3" />
                   </a>
                 </div>
 
-                <div className="relative mx-auto aspect-[9/19] max-w-[360px] overflow-hidden rounded-[44px] border-[8px] border-black/80 bg-white shadow-2xl ring-1 ring-black/10">
-                  <div className="pointer-events-none absolute left-1/2 top-2 z-40 h-4 w-24 -translate-x-1/2 rounded-full bg-black shadow-sm" />
+                <div className="relative mx-auto aspect-[9/19] w-full max-w-[340px] overflow-hidden rounded-[42px] border-[7px] border-black/85 bg-white shadow-2xl ring-1 ring-black/10">
+                  <div className="pointer-events-none absolute left-1/2 top-2 z-40 h-3.5 w-20 -translate-x-1/2 rounded-full bg-black shadow-sm" />
                   <div className="relative h-full w-full overflow-hidden">
                     <PublicMenu
                       store={previewStore}
@@ -692,7 +709,6 @@ export function AdminDashboard({
         )}
       </main>
 
-      {/* Modales */}
       <QrModal open={qrOpen} onClose={() => setQrOpen(false)} store={activeStore} />
 
       <BranchModal

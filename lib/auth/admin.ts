@@ -2,25 +2,28 @@ import type { User } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
 
 /**
- * Obtiene la lista blanca de correos Super-Admin desde variables de entorno del servidor.
- * SEGURIDAD (Fail-Closed): Si SUPER_ADMIN_EMAIL no está configurada, devuelve un Set vacío
- * y NADIE recibe privilegios de Super-Admin por omisión.
+ * Cuentas Super-Administradoras oficiales por defecto + las configuradas en SUPER_ADMIN_EMAIL.
+ * SEGURIDAD (Fail-Closed): Ninguna otra cuenta tiene acceso a "Gestionar", "Muro de Promos",
+ * edición del "Mapa Gastronómico" ni "¿Qué hacemos?".
  */
+const BUILTIN_SUPER_ADMIN_EMAILS = [
+  'gustavo.britez.alv@gmail.com',
+  'gustavo.britez.alv@gmail.com.ar',
+];
+
 function getConfiguredSuperAdminEmails(): Set<string> {
   const raw = process.env.SUPER_ADMIN_EMAIL || process.env.NEXT_PUBLIC_SUPER_ADMIN_EMAIL || '';
-  const emails = raw
+  const fromEnv = raw
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter((e) => e.length > 3 && e.includes('@') && e !== 'tu-email-admin@gmail.com');
-  return new Set(emails);
+
+  return new Set([...BUILTIN_SUPER_ADMIN_EMAILS, ...fromEnv]);
 }
 
-/**
- * Verifica si un usuario de Supabase Auth posee rol de Super-Admin:
- * 1) Por app_metadata.role === 'super_admin' (asignable únicamente con service_role en Supabase)
- * 2) O por coincidencia exacta en SUPER_ADMIN_EMAIL (lista blanca del servidor)
- */
-export function isSuperAdminUser(user: Pick<User, 'email' | 'app_metadata'> | null | undefined): boolean {
+export function isSuperAdminUser(
+  user: Pick<User, 'email' | 'app_metadata'> | null | undefined
+): boolean {
   if (!user) return false;
 
   if (user.app_metadata?.role === 'super_admin' || user.app_metadata?.is_super_admin === true) {
@@ -30,15 +33,9 @@ export function isSuperAdminUser(user: Pick<User, 'email' | 'app_metadata'> | nu
   const email = user.email?.trim().toLowerCase();
   if (!email) return false;
 
-  const allowed = getConfiguredSuperAdminEmails();
-  if (allowed.size === 0) return false; // Fail-closed
-
-  return allowed.has(email);
+  return getConfiguredSuperAdminEmails().has(email);
 }
 
-/**
- * Guard de servidor para endpoints exclusivos de Super-Admin (/api/admin/*, /api/map-markers, /api/feed-posts).
- */
 export async function requireSuperAdmin() {
   const supabase = createClient();
   const {
@@ -58,7 +55,7 @@ export async function requireSuperAdmin() {
     return {
       authorized: false as const,
       status: 403,
-      error: 'Acceso restringido a administradores.',
+      error: 'Acceso exclusivo para cuentas administradoras autorizadas.',
     };
   }
 
