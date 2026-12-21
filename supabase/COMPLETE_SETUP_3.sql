@@ -1285,5 +1285,101 @@ create index if not exists gastro_map_markers_store_id_idx on public.gastro_map_
 create index if not exists gastro_map_markers_created_by_idx on public.gastro_map_markers (created_by);
 
 -- =============================================================================
+-- 11. TIPO DE NEGOCIO (LOCAL vs FOOD TRUCK), PIN DEL DUEÑO Y EVENTOS EN PASEO GASTRONÓMICO
+-- =============================================================================
+
+alter table public.stores
+  add column if not exists business_type text not null default 'local';
+
+alter table public.stores drop constraint if exists stores_business_type_check;
+alter table public.stores add constraint stores_business_type_check
+  check (business_type in ('local', 'food_truck'));
+
+grant select (
+  id, name, slug, whatsapp, logo_url, cover_url, tagline,
+  location, category_tag, business_type,
+  accent_color, layout, theme, bg_color, button_style,
+  theme_config, subscription_status, plan_type, current_period_end,
+  parent_store_id
+) on table public.stores to anon;
+
+alter table public.gastro_map_markers
+  add column if not exists owner_managed boolean not null default false,
+  add column if not exists updated_at timestamptz not null default now();
+
+create unique index if not exists gastro_map_markers_owner_store_uidx
+  on public.gastro_map_markers (store_id)
+  where owner_managed = true and store_id is not null;
+
+create table if not exists public.gastro_events (
+  id            uuid primary key default gen_random_uuid(),
+  title         text not null check (char_length(title) between 2 and 100),
+  description   text check (description is null or char_length(description) <= 400),
+  address_label text check (address_label is null or char_length(address_label) <= 120),
+  lat           double precision not null check (lat between -90 and 90),
+  lng           double precision not null check (lng between -180 and 180),
+  starts_at     timestamptz,
+  ends_at       timestamptz,
+  is_active     boolean not null default true,
+  created_by    uuid references auth.users(id) on delete set null,
+  created_at    timestamptz not null default now()
+);
+
+create index if not exists gastro_events_active_coords_idx on public.gastro_events (is_active, created_at desc);
+create index if not exists gastro_events_created_by_idx on public.gastro_events (created_by);
+
+alter table public.gastro_events enable row level security;
+revoke all on table public.gastro_events from anon, authenticated;
+grant select on table public.gastro_events to anon, authenticated, service_role;
+grant all on table public.gastro_events to service_role;
+
+drop policy if exists "gastro_events: lectura publica activos" on public.gastro_events;
+create policy "gastro_events: lectura publica activos" on public.gastro_events
+  for select to anon, authenticated
+  using (is_active = true);
+
+create table if not exists public.gastro_event_participants (
+  id          uuid primary key default gen_random_uuid(),
+  event_id    uuid not null references public.gastro_events(id) on delete cascade,
+  store_id    uuid not null references public.stores(id) on delete cascade,
+  note        text check (note is null or char_length(note) <= 160),
+  joined_by   uuid references auth.users(id) on delete set null default auth.uid(),
+  created_at  timestamptz not null default now(),
+  unique (event_id, store_id)
+);
+
+create index if not exists gastro_event_participants_event_idx on public.gastro_event_participants (event_id, created_at asc);
+create index if not exists gastro_event_participants_store_idx on public.gastro_event_participants (store_id);
+create index if not exists gastro_event_participants_joined_by_idx on public.gastro_event_participants (joined_by);
+
+alter table public.gastro_event_participants enable row level security;
+revoke all on table public.gastro_event_participants from anon, authenticated;
+grant select on table public.gastro_event_participants to anon, authenticated, service_role;
+grant insert, delete on table public.gastro_event_participants to authenticated;
+grant all on table public.gastro_event_participants to service_role;
+
+drop policy if exists "gastro_event_participants: lectura publica" on public.gastro_event_participants;
+create policy "gastro_event_participants: lectura publica" on public.gastro_event_participants
+  for select to anon, authenticated
+  using (true);
+
+drop policy if exists "gastro_event_participants: adherir propio local" on public.gastro_event_participants;
+create policy "gastro_event_participants: adherir propio local" on public.gastro_event_participants
+  for insert to authenticated
+  with check (
+    public.is_store_owner(store_id)
+    and joined_by = (select auth.uid())
+    and exists (
+      select 1 from public.gastro_events e
+      where e.id = event_id and e.is_active = true
+    )
+  );
+
+drop policy if exists "gastro_event_participants: retirar propio local" on public.gastro_event_participants;
+create policy "gastro_event_participants: retirar propio local" on public.gastro_event_participants
+  for delete to authenticated
+  using (public.is_store_owner(store_id));
+
+-- =============================================================================
 -- ¡FIN DEL SCRIPT! Todo configurado y blindado exitosamente.
 -- =============================================================================

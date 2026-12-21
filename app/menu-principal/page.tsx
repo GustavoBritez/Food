@@ -7,6 +7,10 @@ import {
   DEMO_PROMO_POSTS,
   DEMO_STORE,
 } from '@/lib/demo';
+import {
+  randomizeDirectoryStores,
+  randomizePromosAntiSpam,
+} from '@/lib/explore/randomizeExplore';
 import { createPublicClient } from '@/lib/supabase/public';
 import type { DirectoryStore, Product, PromoPost, PublicStore } from '@/lib/types';
 
@@ -50,7 +54,7 @@ export default async function MenuPrincipalPage({ searchParams }: Props) {
         supabase
           .from('stores')
           .select(
-            'id, name, slug, whatsapp, logo_url, cover_url, tagline, location, category_tag, accent_color, layout, theme, bg_color, button_style, theme_config, subscription_status, current_period_end, parent_store_id'
+            'id, name, slug, whatsapp, logo_url, cover_url, tagline, location, category_tag, business_type, accent_color, layout, theme, bg_color, button_style, theme_config, subscription_status, plan_type, current_period_end, parent_store_id'
           )
           .order('name', { ascending: true }),
       ]);
@@ -161,10 +165,14 @@ export default async function MenuPrincipalPage({ searchParams }: Props) {
     ];
   }
 
+  // Orden aleatorio anti-spam en cada carga: evita que el último en cargar acapare siempre el principio
+  const randomizedPosts = randomizePromosAntiSpam(posts);
+  const randomizedStores = randomizeDirectoryStores(directoryStores);
+
   return (
     <InstagramPromoFeed
-      posts={posts}
-      stores={directoryStores}
+      posts={randomizedPosts}
+      stores={randomizedStores}
       fromSlug={fromSlug}
     />
   );

@@ -25,8 +25,12 @@ import type {
 } from '@/app/api/admin/overview/route';
 import { GhibliFoodIcon } from '@/components/map/GhibliFoodIcons';
 import { PublicationsControlCenter } from '@/components/admin/PublicationsControlCenter';
-import { DEMO_MAP_MARKERS, DEMO_PUBLICATION_REQUESTS } from '@/lib/demo';
-import type { GastroMapMarker, Store } from '@/lib/types';
+import {
+  DEMO_GASTRO_EVENTS,
+  DEMO_MAP_MARKERS,
+  DEMO_PUBLICATION_REQUESTS,
+} from '@/lib/demo';
+import type { GastroEvent, GastroMapMarker, Store } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 type Props = {
@@ -224,6 +228,9 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
   const [mapMarkers, setMapMarkers] = useState<GastroMapMarker[]>(() =>
     isDemo ? DEMO_MAP_MARKERS : []
   );
+  const [mapEvents, setMapEvents] = useState<GastroEvent[]>(() =>
+    isDemo ? DEMO_GASTRO_EVENTS : []
+  );
 
   const loadOverview = useCallback(async () => {
     if (isDemo) {
@@ -269,12 +276,13 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
   useEffect(() => {
     if (isDemo) return;
     if (subTab === 'map') {
-      fetch('/api/map-markers')
-        .then((r) => r.json())
-        .then((d) => {
-          if (Array.isArray(d.markers)) setMapMarkers(d.markers);
-        })
-        .catch(() => undefined);
+      Promise.all([
+        fetch('/api/map-markers').then((r) => r.json()).catch(() => ({})),
+        fetch('/api/map-events?scope=admin').then((r) => r.json()).catch(() => ({})),
+      ]).then(([mData, eData]) => {
+        if (Array.isArray(mData.markers)) setMapMarkers(mData.markers);
+        if (Array.isArray(eData.events)) setMapEvents(eData.events);
+      });
     }
   }, [subTab, isDemo]);
 
@@ -342,6 +350,40 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
     });
     if (res.ok) {
       setMapMarkers((prev) => prev.filter((m) => m.id !== id));
+    }
+  }
+
+  async function handleToggleMapEvent(ev: GastroEvent) {
+    const nextActive = !ev.is_active;
+    if (isDemo || ev.id.startsWith('demo-')) {
+      setMapEvents((prev) =>
+        prev.map((item) => (item.id === ev.id ? { ...item, is_active: nextActive } : item))
+      );
+      return;
+    }
+    const res = await fetch('/api/map-events', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: ev.id, is_active: nextActive }),
+    });
+    if (res.ok) {
+      setMapEvents((prev) =>
+        prev.map((item) => (item.id === ev.id ? { ...item, is_active: nextActive } : item))
+      );
+    }
+  }
+
+  async function handleDeleteMapEvent(id: string) {
+    if (!confirm('¿Eliminar este Punto de Evento del Paseo Gastronómico?')) return;
+    if (isDemo || id.startsWith('demo-')) {
+      setMapEvents((prev) => prev.filter((e) => e.id !== id));
+      return;
+    }
+    const res = await fetch(`/api/map-events?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      setMapEvents((prev) => prev.filter((e) => e.id !== id));
     }
   }
 
@@ -778,20 +820,89 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
       )}
 
       {/* =======================================================================
-          SUB-TAB: MAPA GASTRONÓMICO (PINES GHIBLI)
+          SUB-TAB: PASEO GASTRONÓMICO (EVENTOS Y PINES)
          ======================================================================= */}
       {subTab === 'map' && (
         <div className="space-y-4">
           <div className="card flex flex-wrap items-center justify-between gap-3 p-5">
             <div>
-              <h3 className="text-base font-bold text-ink">Mapa Gastronómico</h3>
+              <h3 className="text-base font-bold text-ink">
+                Paseo Gastronómico · Eventos y Pines
+              </h3>
               <p className="text-xs text-muted">
-                Abrí el mapa interactivo para hacer clic sobre cualquier calle y colocar pines gastronómicos.
+                Abrí el mapa en modo editor para crear Puntos de Evento (donde los locales y food trucks se adhieren) o colocar pines destacados.
               </p>
             </div>
             <Link href="/mapa" className="btn-primary h-10 px-4 text-xs">
-              <MapIcon className="h-4 w-4" /> Abrir Mapa en modo Editor
+              <MapIcon className="h-4 w-4" /> Abrir Paseo en modo Editor
             </Link>
+          </div>
+
+          {/* Lista de Puntos de Evento */}
+          <div className="card p-4 sm:p-5 space-y-3">
+            <h4 className="text-sm font-bold text-ink">
+              🎪 Puntos de Evento ({mapEvents.length})
+            </h4>
+            {mapEvents.length === 0 ? (
+              <p className="text-xs text-muted">
+                Todavía no creaste Puntos de Evento. Abrí el Paseo en modo Editor y tocá &ldquo;Crear Evento&rdquo;.
+              </p>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {mapEvents.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className={cn(
+                      'rounded-2xl border p-3.5 space-y-2',
+                      ev.is_active
+                        ? 'border-fuchsia-500/20 bg-fuchsia-500/[0.04]'
+                        : 'border-dashed border-black/15 bg-canvas/70 opacity-75'
+                    )}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-ink">🎪 {ev.title}</p>
+                        <p className="truncate text-xs text-muted">
+                          {ev.address_label || `${ev.lat.toFixed(4)}, ${ev.lng.toFixed(4)}`} ·{' '}
+                          <strong>{ev.participants.length} local(es) adherido(s)</strong>
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMapEvent(ev)}
+                          className="btn-secondary h-7 px-2.5 text-[11px] font-semibold"
+                        >
+                          {ev.is_active ? 'Pausar' : 'Activar'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteMapEvent(ev.id)}
+                          className="icon-btn h-7 w-7 hover:text-red-600"
+                          title="Eliminar evento"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {ev.participants.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {ev.participants.map((p) => (
+                          <span
+                            key={p.id}
+                            className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-ink ring-1 ring-black/5"
+                          >
+                            {p.store.business_type === 'food_truck' ? '🚚 ' : '🏪 '}
+                            {p.store.name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -803,7 +914,10 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
                 <div className="flex items-center gap-3 min-w-0">
                   <GhibliFoodIcon type={m.food_type} size={40} />
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-ink">{m.title}</p>
+                    <p className="truncate text-sm font-bold text-ink">
+                      {m.business_type === 'food_truck' ? '🚚 ' : ''}
+                      {m.title}
+                    </p>
                     <p className="truncate text-xs text-muted">
                       {m.note || `${m.lat.toFixed(4)}, ${m.lng.toFixed(4)}`}
                     </p>

@@ -150,7 +150,8 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
         const tag = (s.category_tag || '').toLowerCase();
         const tagline = (s.tagline || '').toLowerCase();
         const isTruckMatch =
-          selectedRubro === 'Food Trucks' && (s.is_branch || tag.includes('truck'));
+          selectedRubro === 'Food Trucks' &&
+          (s.business_type === 'food_truck' || tag.includes('truck'));
         if (
           !isTruckMatch &&
           !tag.includes(selectedRubro.toLowerCase()) &&
@@ -164,7 +165,7 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
       if (onlyFavorites && !likedStoreIds.has(s.id)) return false;
       if (
         onlyFoodTrucks &&
-        !s.is_branch &&
+        s.business_type !== 'food_truck' &&
         !(s.category_tag || '').toLowerCase().includes('truck')
       ) {
         return false;
@@ -182,11 +183,8 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
       return [...list].sort((a, b) => a.name.localeCompare(b.name, 'es'));
     }
 
-    // Destacados: primero los que tienen promos vigentes, luego por nombre
-    return [...list].sort((a, b) => {
-      if (a.has_promos !== b.has_promos) return a.has_promos ? -1 : 1;
-      return a.name.localeCompare(b.name, 'es');
-    });
+    // Por defecto respeta el orden aleatorio anti-spam generado en cada visita
+    return list;
   }, [stores, query, selectedLocation, selectedRubro, onlyPromos, onlyFoodTrucks, onlyFavorites, likedStoreIds, sortBy]);
 
   // Promociones filtradas también por ubicación si el usuario eligió una zona específica
@@ -353,7 +351,7 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
             onClick={() => setSortBy(sortBy === 'featured' ? 'az' : 'featured')}
             className="inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-full bg-white/[0.07] px-3.5 text-[12px] font-medium text-white ring-1 ring-white/10 transition hover:bg-white/12 active:scale-95"
           >
-            <span>Ordenar: {sortBy === 'featured' ? 'Destacados' : 'A - Z'}</span>
+            <span>Ordenar: {sortBy === 'featured' ? 'Aleatorio' : 'A - Z'}</span>
             <ChevronDown className="h-3.5 w-3.5 opacity-70" />
           </button>
 
@@ -647,7 +645,10 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
                         </span>
                       )}
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/95 px-2.5 py-1 text-[11px] font-bold text-neutral-950 shadow-md">
-                        {store.is_branch ? '🚚 Food Truck / Sucursal' : '🏪 Carta Directa'}
+                        {store.business_type === 'food_truck' ||
+                        (store.category_tag || '').toLowerCase().includes('truck')
+                          ? '🚚 Food Truck'
+                          : '🏪 Local Físico'}
                       </span>
                     </div>
 

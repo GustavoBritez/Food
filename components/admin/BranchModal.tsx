@@ -1,13 +1,21 @@
 'use client';
 
 import { useState } from 'react';
-import { ArrowRight, Check, CreditCard, Loader2, Sparkles } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  CreditCard,
+  Loader2,
+  Sparkles,
+  Store as StoreIcon,
+  Truck,
+} from 'lucide-react';
 import { Sheet } from '@/components/ui/Sheet';
 import { getStoreAllowance } from '@/lib/billing/entitlements';
 import { MERCADOPAGO_PLANS, type PlanId } from '@/lib/mercadopago';
 import { createClient } from '@/lib/supabase/client';
-import type { Store } from '@/lib/types';
-import { isReservedSlug, normalizeWhatsapp, SLUG_REGEX, slugify } from '@/lib/utils';
+import type { BusinessType, Store } from '@/lib/types';
+import { cn, isReservedSlug, normalizeWhatsapp, SLUG_REGEX, slugify } from '@/lib/utils';
 
 type Props = {
   open: boolean;
@@ -30,6 +38,7 @@ export function BranchModal({
 }: Props) {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
+  const [businessType, setBusinessType] = useState<BusinessType>('local');
   const [location, setLocation] = useState('');
   const [whatsapp, setWhatsapp] = useState(mainStore.whatsapp || '');
   const [loading, setLoading] = useState(false);
@@ -116,6 +125,11 @@ export function BranchModal({
           cover_url: mainStore.cover_url,
           tagline: cleanName,
           location: location.trim() || mainStore.location || null,
+          business_type: businessType,
+          category_tag:
+            businessType === 'food_truck'
+              ? 'Food Trucks'
+              : mainStore.category_tag || 'Restaurante',
           accent_color: mainStore.accent_color,
           layout: mainStore.layout,
           theme: mainStore.theme,
@@ -144,7 +158,11 @@ export function BranchModal({
           cover_url: mainStore.cover_url,
           tagline: cleanName,
           location: location.trim() || mainStore.location || null,
-          category_tag: mainStore.category_tag || 'Restaurante',
+          business_type: businessType,
+          category_tag:
+            businessType === 'food_truck'
+              ? 'Food Trucks'
+              : mainStore.category_tag || 'Restaurante',
           accent_color: mainStore.accent_color,
           layout: mainStore.layout,
           theme: mainStore.theme,
@@ -296,6 +314,41 @@ export function BranchModal({
     >
       <form onSubmit={handleSubmit} className="space-y-3.5 pt-2">
         <div>
+          <span className="label">¿Qué estás sumando?</span>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setBusinessType('local')}
+              className={cn(
+                'flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-semibold transition',
+                businessType === 'local'
+                  ? 'border-ink bg-ink text-white shadow-sm'
+                  : 'border-black/10 bg-canvas text-ink hover:bg-black/5'
+              )}
+            >
+              <StoreIcon className="h-4 w-4" /> Local físico
+            </button>
+            <button
+              type="button"
+              onClick={() => setBusinessType('food_truck')}
+              className={cn(
+                'flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-semibold transition',
+                businessType === 'food_truck'
+                  ? 'border-ink bg-ink text-white shadow-sm'
+                  : 'border-black/10 bg-canvas text-ink hover:bg-black/5'
+              )}
+            >
+              <Truck className="h-4 w-4" /> Food Truck
+            </button>
+          </div>
+          <p className="mt-1.5 text-[11px] text-muted">
+            {businessType === 'food_truck'
+              ? 'Podrás mover su pin en el Paseo Gastronómico y unirlo a Eventos con un clic.'
+              : 'Podrás marcar su dirección fija en el Paseo Gastronómico desde Datos del Local.'}
+          </p>
+        </div>
+
+        <div>
           <label htmlFor="branch-name" className="label">
             Nombre
           </label>
@@ -304,7 +357,9 @@ export function BranchModal({
             type="text"
             required
             autoFocus
-            placeholder="Ej: Sucursal Centro"
+            placeholder={
+              businessType === 'food_truck' ? 'Ej: Dulcea Food Truck' : 'Ej: Sucursal Centro'
+            }
             value={name}
             onChange={(e) => handleNameChange(e.target.value)}
             className="input"
@@ -331,13 +386,15 @@ export function BranchModal({
 
         <div>
           <label htmlFor="branch-location" className="label">
-            Zona (opcional)
+            {businessType === 'food_truck' ? 'Zona habitual (opcional)' : 'Zona / Barrio (opcional)'}
           </label>
           <input
             id="branch-location"
             type="text"
             maxLength={80}
-            placeholder="Ej: Palermo"
+            placeholder={
+              businessType === 'food_truck' ? 'Ej: Ferias y Costanera' : 'Ej: Palermo, CABA'
+            }
             value={location}
             onChange={(e) => setLocation(e.target.value)}
             className="input"

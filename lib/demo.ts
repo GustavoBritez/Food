@@ -1,6 +1,7 @@
 import type {
   AdminFeedPost,
   Category,
+  GastroEvent,
   GastroMapMarker,
   Product,
   PromoPost,
@@ -24,6 +25,7 @@ export const DEMO_STORE: PublicStore = {
   tagline: 'Cocina casera, burgers y tragos · Demo de Carta App',
   location: 'Palermo, CABA',
   category_tag: 'Hamburguesas',
+  business_type: 'local',
   accent_color: '#22c55e',
   layout: 'feed',
   theme: 'dark',
@@ -55,6 +57,7 @@ export const DEMO_BRANCH_STORE: PublicStore = {
   tagline: 'Punto móvil · Burgers y Cervezas al paso',
   location: 'Costanera Norte',
   category_tag: 'Food Trucks',
+  business_type: 'food_truck',
   accent_color: '#f97316',
   layout: 'feed',
   theme: 'dark',
@@ -299,6 +302,41 @@ export const DEMO_PUBLICATION_REQUESTS: PublicationRequest[] = [
       whatsapp: '5491128989237',
       logo_url: null,
     },
+  },
+];
+
+export const DEMO_GASTRO_EVENTS: GastroEvent[] = [
+  {
+    id: 'demo-event-1',
+    title: 'Feria Gastronómica Palermo',
+    description:
+      'Food trucks, café de especialidad y barra artesanal al aire libre. Tocá cualquier local para ver su carta.',
+    address_label: 'Plaza Armenia · Palermo',
+    lat: -34.5862,
+    lng: -58.4268,
+    starts_at: new Date().toISOString(),
+    ends_at: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+    is_active: true,
+    created_at: new Date().toISOString(),
+    participants: [
+      {
+        id: 'demo-part-1',
+        event_id: 'demo-event-1',
+        store_id: 'demo-truck',
+        note: 'Stand #2 · Burgers smash y pintas tiradas',
+        created_at: new Date().toISOString(),
+        store: {
+          id: 'demo-truck',
+          name: 'Food Truck Plaza',
+          slug: 'demo-truck',
+          whatsapp: '5491128989237',
+          logo_url: null,
+          tagline: 'Punto móvil · Burgers y Cervezas al paso',
+          category_tag: 'Food Trucks',
+          business_type: 'food_truck',
+        },
+      },
+    ],
   },
 ];
 

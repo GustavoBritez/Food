@@ -24,6 +24,7 @@ export type SubscriptionStatus =
   | 'unpaid';
 
 export type PlanType = 'free' | 'trial' | 'monthly' | 'yearly';
+export type BusinessType = 'local' | 'food_truck';
 
 export type Store = {
   id: string;
@@ -40,6 +41,8 @@ export type Store = {
   location?: string | null;
   /** Rubro principal del local (ej: "Hamburguesas", "Pizzas", "Cervecerías", "Food Trucks") */
   category_tag?: string | null;
+  /** Modalidad del negocio: local físico o food truck móvil */
+  business_type?: BusinessType;
   /** Color de marca en HEX (#22c55e) */
   accent_color: string;
   /** Estilo del menú público: feed, list, grid o editorial */
@@ -113,6 +116,7 @@ export type PublicStore = Pick<
   | 'tagline'
   | 'location'
   | 'category_tag'
+  | 'business_type'
   | 'accent_color'
   | 'layout'
   | 'theme'
@@ -172,7 +176,7 @@ export type GhibliFoodType =
   | 'taco'
   | 'salad';
 
-/** Pin del Mapa Gastronómico (/mapa) gestionado por Administradores */
+/** Pin del Paseo Gastronómico (/mapa) gestionado por Administradores o por el propio dueño del local */
 export type GastroMapMarker = {
   id: string;
   lat: number;
@@ -182,7 +186,43 @@ export type GastroMapMarker = {
   note?: string | null;
   store_id?: string | null;
   store_slug?: string | null;
+  owner_managed?: boolean;
+  business_type?: BusinessType;
   created_at: string;
+};
+
+/** Local o Food Truck adherido a un Punto de Evento en el Paseo Gastronómico */
+export type GastroEventParticipant = {
+  id: string;
+  event_id: string;
+  store_id: string;
+  note?: string | null;
+  created_at: string;
+  store: {
+    id: string;
+    name: string;
+    slug: string;
+    whatsapp: string;
+    logo_url: string | null;
+    tagline?: string | null;
+    category_tag?: string | null;
+    business_type?: BusinessType;
+  };
+};
+
+/** Punto de Evento creado por Administradores en el Paseo Gastronómico (/mapa) */
+export type GastroEvent = {
+  id: string;
+  title: string;
+  description?: string | null;
+  address_label?: string | null;
+  lat: number;
+  lng: number;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  is_active: boolean;
+  created_at: string;
+  participants: GastroEventParticipant[];
 };
 
 /** Publicación oficial del feed "¿Qué hacemos?" (/que-hacemos) con hasta 3 fotos y rotación de locales */

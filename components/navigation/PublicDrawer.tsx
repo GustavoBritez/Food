@@ -24,7 +24,7 @@ type Props = {
 const NAV_ITEMS = [
   {
     href: '/mapa',
-    label: 'Mapa Gastronómico',
+    label: 'Paseo Gastronómico',
     badge: null,
     icon: MapIcon,
   },

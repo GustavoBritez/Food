@@ -1,11 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import { ArrowRight, Loader2 } from 'lucide-react';
+import { ArrowRight, Loader2, Store as StoreIcon, Truck } from 'lucide-react';
 import { Logo } from '@/components/Logo';
 import { createClient } from '@/lib/supabase/client';
-import type { Category, Store } from '@/lib/types';
-import { isReservedSlug, normalizeWhatsapp, SLUG_REGEX, slugify } from '@/lib/utils';
+import type { BusinessType, Category, Store } from '@/lib/types';
+import { cn, isReservedSlug, normalizeWhatsapp, SLUG_REGEX, slugify } from '@/lib/utils';
 
 type Props = {
   userId: string;
@@ -16,6 +16,7 @@ export function OnboardingStore({ userId, onCreated }: Props) {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
+  const [businessType, setBusinessType] = useState<BusinessType>('local');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -60,6 +61,8 @@ export function OnboardingStore({ userId, onCreated }: Props) {
           name: cleanName,
           slug: cleanSlug,
           whatsapp: cleanWp,
+          business_type: businessType,
+          category_tag: businessType === 'food_truck' ? 'Food Trucks' : 'Restaurante',
           created_by: userId,
         })
         .select()
@@ -111,6 +114,36 @@ export function OnboardingStore({ userId, onCreated }: Props) {
           <p className="mt-1 text-sm text-muted">Gratis, sin comisiones.</p>
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+            <div>
+              <span className="label">Tipo de negocio</span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBusinessType('local')}
+                  className={cn(
+                    'flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-semibold transition',
+                    businessType === 'local'
+                      ? 'border-ink bg-ink text-white shadow-sm'
+                      : 'border-black/10 bg-canvas text-ink hover:bg-black/5'
+                  )}
+                >
+                  <StoreIcon className="h-4 w-4" /> Local físico
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBusinessType('food_truck')}
+                  className={cn(
+                    'flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-semibold transition',
+                    businessType === 'food_truck'
+                      ? 'border-ink bg-ink text-white shadow-sm'
+                      : 'border-black/10 bg-canvas text-ink hover:bg-black/5'
+                  )}
+                >
+                  <Truck className="h-4 w-4" /> Food Truck
+                </button>
+              </div>
+            </div>
+
             <div>
               <label htmlFor="ob-name" className="label">
                 Nombre

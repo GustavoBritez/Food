@@ -9,19 +9,23 @@ import {
   Film,
   List,
   Loader2,
+  MapPin,
   Moon,
   Palette,
   RotateCcw,
   Store as StoreIcon,
   Sun,
   Trash2,
+  Truck,
 } from 'lucide-react';
 import { ClocheIcon } from '@/components/ClocheIcon';
+import { StoreMapEventsPanel } from '@/components/admin/StoreMapEventsPanel';
 import { removeImageByUrl, uploadImage } from '@/lib/storage';
 import { createClient } from '@/lib/supabase/client';
 import { THEME_PRESETS, type ThemePreset } from '@/lib/theme-presets';
 import type {
   BgPattern,
+  BusinessType,
   ButtonStyle,
   FontPair,
   MenuLayout,
@@ -85,12 +89,16 @@ export function StoreSettings({
   onPreviewDraft,
   onDeleteBranch,
 }: Props) {
-  const [sectionTab, setSectionTab] = useState<'info' | 'design'>('info');
+  const [sectionTab, setSectionTab] = useState<'info' | 'design' | 'map'>('info');
 
   const [name, setName] = useState(store.name);
   const [tagline, setTagline] = useState(store.tagline ?? '');
   const [location, setLocation] = useState(store.location ?? '');
   const [categoryTag, setCategoryTag] = useState(store.category_tag ?? 'Restaurante');
+  const [businessType, setBusinessType] = useState<BusinessType>(
+    store.business_type ||
+      ((store.category_tag || '').toLowerCase().includes('truck') ? 'food_truck' : 'local')
+  );
   const [slug, setSlug] = useState(store.slug);
   const [whatsapp, setWhatsapp] = useState(store.whatsapp);
   const [logoUrl, setLogoUrl] = useState<string | null>(store.logo_url);
@@ -136,6 +144,10 @@ export function StoreSettings({
     setTagline(store.tagline ?? '');
     setLocation(store.location ?? '');
     setCategoryTag(store.category_tag ?? 'Restaurante');
+    setBusinessType(
+      store.business_type ||
+        ((store.category_tag || '').toLowerCase().includes('truck') ? 'food_truck' : 'local')
+    );
     setSlug(store.slug);
     setWhatsapp(store.whatsapp);
     setLogoUrl(store.logo_url);
@@ -155,6 +167,7 @@ export function StoreSettings({
       tagline: tagline.trim() || null,
       location: location.trim() || null,
       category_tag: categoryTag || null,
+      business_type: businessType,
       slug,
       whatsapp,
       logo_url: logoUrl,
@@ -171,6 +184,7 @@ export function StoreSettings({
     tagline,
     location,
     categoryTag,
+    businessType,
     slug,
     whatsapp,
     logoUrl,
@@ -274,6 +288,7 @@ export function StoreSettings({
           tagline: tagline.trim() || null,
           location: location.trim() || null,
           category_tag: categoryTag || null,
+          business_type: businessType,
           slug: cleanSlug,
           whatsapp: cleanWp,
           logo_url: logoUrl,
@@ -297,6 +312,7 @@ export function StoreSettings({
         tagline: tagline.trim() || null,
         location: location.trim() || null,
         category_tag: categoryTag || null,
+        business_type: businessType,
         slug: cleanSlug,
         whatsapp: cleanWp,
         logo_url: logoUrl,
@@ -342,34 +358,57 @@ export function StoreSettings({
 
   return (
     <div className="card w-full min-w-0 overflow-hidden p-4 sm:p-6 animate-fade-in">
-      {/* Selector centrado compacto: Datos vs Diseño */}
-      <div className="grid grid-cols-2 gap-1 rounded-2xl bg-canvas p-1">
+      {/* Selector centrado compacto: Datos | Diseño | Mapa y Eventos */}
+      <div className="grid grid-cols-3 gap-1 rounded-2xl bg-canvas p-1">
         <button
           type="button"
           onClick={() => setSectionTab('info')}
           className={cn(
-            'btn h-9 rounded-xl text-xs font-semibold',
+            'btn h-9 rounded-xl px-2 text-xs font-semibold',
             sectionTab === 'info'
               ? 'bg-white text-ink shadow-sm'
               : 'text-muted hover:text-ink'
           )}
         >
-          <StoreIcon className="h-3.5 w-3.5" /> Datos
+          <StoreIcon className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">Datos</span>
         </button>
         <button
           type="button"
           onClick={() => setSectionTab('design')}
           className={cn(
-            'btn h-9 rounded-xl text-xs font-semibold',
+            'btn h-9 rounded-xl px-2 text-xs font-semibold',
             sectionTab === 'design'
               ? 'bg-white text-ink shadow-sm'
               : 'text-muted hover:text-ink'
           )}
         >
-          <Palette className="h-3.5 w-3.5" /> Diseño de Carta
+          <Palette className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">Diseño</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSectionTab('map')}
+          className={cn(
+            'btn h-9 rounded-xl px-2 text-xs font-semibold',
+            sectionTab === 'map'
+              ? 'bg-white text-ink shadow-sm'
+              : 'text-muted hover:text-ink'
+          )}
+        >
+          <MapPin className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">Mapa</span>
         </button>
       </div>
 
+      {sectionTab === 'map' ? (
+        <div className="mt-5">
+          <StoreMapEventsPanel
+            store={{ ...store, business_type: businessType, category_tag: categoryTag }}
+            isDemo={store.id === 'demo-store' || userId === 'demo-user'}
+          />
+        </div>
+      ) : (
       <form onSubmit={handleSubmit} className="mt-5 space-y-4">
         {/* =====================================================================
             PESTAÑA 1: DATOS DEL LOCAL (COMPACTA Y CENTRADA PARA MÓVIL / PWA)
@@ -470,6 +509,37 @@ export function StoreSettings({
                     )}
                   </div>
                 </div>
+              </div>
+            </div>
+
+            {/* Modalidad del negocio: Local Físico vs Food Truck */}
+            <div>
+              <span className="label">Modalidad del negocio</span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBusinessType('local')}
+                  className={cn(
+                    'flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-semibold transition',
+                    businessType === 'local'
+                      ? 'border-ink bg-ink text-white shadow-sm'
+                      : 'border-black/10 bg-canvas/70 text-ink hover:bg-canvas'
+                  )}
+                >
+                  <StoreIcon className="h-4 w-4" /> Local físico
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBusinessType('food_truck')}
+                  className={cn(
+                    'flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-semibold transition',
+                    businessType === 'food_truck'
+                      ? 'border-ink bg-ink text-white shadow-sm'
+                      : 'border-black/10 bg-canvas/70 text-ink hover:bg-canvas'
+                  )}
+                >
+                  <Truck className="h-4 w-4" /> Food Truck
+                </button>
               </div>
             </div>
 
@@ -880,6 +950,7 @@ export function StoreSettings({
           </div>
         )}
       </form>
+      )}
     </div>
   );
 }

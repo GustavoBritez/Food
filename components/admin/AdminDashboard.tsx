@@ -573,10 +573,14 @@ export function AdminDashboard({
                 }}
                 className="w-full sm:max-w-[230px] truncate bg-transparent text-xs font-semibold text-ink outline-none cursor-pointer"
               >
-                <option value={mainStore.id}>{mainStore.name} (Principal)</option>
+                <option value={mainStore.id}>
+                  {mainStore.business_type === 'food_truck' ? '🚚 ' : '🏪 '}
+                  {mainStore.name} (Principal)
+                </option>
                 {branches.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.name} (Sucursal)
+                    {b.business_type === 'food_truck' ? '🚚 ' : '🏪 '}
+                    {b.name} ({b.business_type === 'food_truck' ? 'Food Truck' : 'Sucursal'})
                   </option>
                 ))}
                 <option value="__NEW__">
