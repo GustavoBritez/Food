@@ -144,6 +144,7 @@ export function GastroMapClient({
   const [joinStoreId, setJoinStoreId] = useState<string>(ownedStores[0]?.id || '');
   const [joinNote, setJoinNote] = useState('');
   const [joiningBusy, setJoiningBusy] = useState(false);
+  const [joinSuccessMsg, setJoinSuccessMsg] = useState<string | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -416,41 +417,65 @@ export function GastroMapClient({
     try {
       setJoiningBusy(true);
       setErrorMsg(null);
+      setJoinSuccessMsg(null);
       const chosen = ownedStores.find((s) => s.id === joinStoreId);
-      const res = await fetch('/api/map-events/participants', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          event_id: ev.id,
-          store_id: joinStoreId,
-          note: joinNote.trim() || null,
-          remove_loose_pin: chosen?.business_type === 'food_truck',
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'No se pudo adherir.');
 
-      setEvents((prev) =>
-        prev.map((item) =>
-          item.id === ev.id
-            ? {
-                ...item,
-                participants: [
-                  ...item.participants.filter((p) => p.store_id !== joinStoreId),
-                  data.participant,
-                ],
-              }
-            : item
-        )
-      );
-      if (chosen?.business_type === 'food_truck') {
-        setMarkers((prev) =>
-          prev.filter((m) => !(m.store_id === joinStoreId && m.owner_managed))
+      // Si es Super-Admin, adhiere directo; si es dueño regular, envía ticket con aprobación
+      if (isAdmin) {
+        const res = await fetch('/api/map-events/participants', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            event_id: ev.id,
+            store_id: joinStoreId,
+            note: joinNote.trim() || null,
+            remove_loose_pin: chosen?.business_type === 'food_truck',
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'No se pudo adherir.');
+
+        setEvents((prev) =>
+          prev.map((item) =>
+            item.id === ev.id
+              ? {
+                  ...item,
+                  participants: [
+                    ...item.participants.filter((p) => p.store_id !== joinStoreId),
+                    data.participant,
+                  ],
+                }
+              : item
+          )
+        );
+        if (chosen?.business_type === 'food_truck') {
+          setMarkers((prev) =>
+            prev.filter((m) => !(m.store_id === joinStoreId && m.owner_managed))
+          );
+        }
+        setJoinNote('');
+        setJoinSuccessMsg('¡Negocio adherido al evento!');
+      } else {
+        const res = await fetch('/api/map-requests', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            store_id: joinStoreId,
+            request_type: 'event_join',
+            event_id: ev.id,
+            note: joinNote.trim() || null,
+            remove_loose_pin: chosen?.business_type === 'food_truck',
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'No se pudo enviar la solicitud.');
+        setJoinNote('');
+        setJoinSuccessMsg(
+          '¡Solicitud enviada! Un administrador la revisará antes de publicar tu local en el evento.'
         );
       }
-      setJoinNote('');
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Error al adherirse.');
+      setErrorMsg(err instanceof Error ? err.message : 'Error al enviar solicitud.');
     } finally {
       setJoiningBusy(false);
     }
@@ -940,7 +965,7 @@ export function GastroMapClient({
                     ) : (
                       <Check className="h-3.5 w-3.5" />
                     )}
-                    <span>Sumarme</span>
+                    <span>{isAdmin ? 'Sumar directo' : 'Solicitar unirme'}</span>
                   </button>
                 </div>
                 <input
@@ -951,6 +976,9 @@ export function GastroMapClient({
                   placeholder="Nota opcional (ej: Stand #4 · Café de especialidad)"
                   className="input h-8.5 text-xs"
                 />
+                {joinSuccessMsg && (
+                  <p className="text-[11px] font-semibold text-emerald-700">{joinSuccessMsg}</p>
+                )}
                 {errorMsg && <p className="text-[11px] text-red-600">{errorMsg}</p>}
               </div>
             )}

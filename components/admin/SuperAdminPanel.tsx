@@ -284,12 +284,16 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
     if (isDemo) return;
     Promise.all([
       fetch('/api/publication-requests?scope=admin').then((r) => r.json()).catch(() => ({})),
+      fetch('/api/map-requests?scope=admin').then((r) => r.json()).catch(() => ({})),
       fetch('/api/feed-posts?scope=admin').then((r) => r.json()).catch(() => ({})),
       fetch('/api/admin/promos').then((r) => r.json()).catch(() => ({})),
-    ]).then(([reqData, feedData, promoData]) => {
-      if (typeof reqData?.counts?.pending === 'number') {
-        setPendingTicketsCount(reqData.counts.pending);
-      }
+    ]).then(([reqData, mapReqData, feedData, promoData]) => {
+      const pendingPromo =
+        typeof reqData?.counts?.pending === 'number' ? reqData.counts.pending : 0;
+      const pendingMap =
+        typeof mapReqData?.counts?.pending === 'number' ? mapReqData.counts.pending : 0;
+      setPendingTicketsCount(pendingPromo + pendingMap);
+
       if (Array.isArray(feedData?.posts)) {
         setActiveFeedCount(
           feedData.posts.filter((p: { is_active?: boolean }) => p.is_active !== false).length

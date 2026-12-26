@@ -17,6 +17,7 @@ import {
   ImagePlus,
   Inbox,
   Loader2,
+  MapPin,
   Pencil,
   Pin,
   Plus,
@@ -30,6 +31,7 @@ import {
 } from 'lucide-react';
 import { ClocheIcon } from '@/components/ClocheIcon';
 import { AdminFeedComposer } from '@/components/feed/WhatWeDoFeed';
+import { GhibliFoodIcon } from '@/components/map/GhibliFoodIcons';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
 import {
   DEMO_ADMIN_FEED_POSTS,
@@ -40,6 +42,7 @@ import { extractStoragePathFromUrl, uploadImage } from '@/lib/storage';
 import { createClient } from '@/lib/supabase/client';
 import type {
   AdminFeedPost,
+  MapPinRequest,
   PromoPost,
   PublicationRequest,
   PublicationRequestStatus,
@@ -88,10 +91,13 @@ export function PublicationsControlCenter({
 }: Props) {
   const [allStores, setAllStores] = useState<StoreOption[]>(stores);
 
-  // Estado global sincronizado de las 3 áreas: Tickets, ¿Qué hacemos? y Explorar
+  // Estado global sincronizado de Tickets (Promos + Mapa/Eventos), ¿Qué hacemos? y Explorar
   const [tickets, setTickets] = useState<PublicationRequest[]>(() =>
     isDemo ? DEMO_PUBLICATION_REQUESTS : []
   );
+  const [mapTickets, setMapTickets] = useState<MapPinRequest[]>([]);
+  const [ticketCategory, setTicketCategory] = useState<'promos' | 'map'>('promos');
+  const [mapAdminNotes, setMapAdminNotes] = useState<Record<string, string>>({});
   const [feedPosts, setFeedPosts] = useState<AdminFeedPost[]>(() =>
     isDemo ? DEMO_ADMIN_FEED_POSTS : []
   );
@@ -173,31 +179,38 @@ export function PublicationsControlCenter({
   }, [bannerMsg]);
 
   useEffect(() => {
-    const pendingCount = tickets.filter((t) => t.status === 'pending').length;
+    const pendingPromo = tickets.filter((t) => t.status === 'pending').length;
+    const pendingMap = mapTickets.filter((t) => t.status === 'pending').length;
+    const totalPending = pendingPromo + pendingMap;
     const activeFeed = feedPosts.filter((p) => p.is_active !== false).length;
     const activePromos = promos.filter((p) => p.is_active !== false).length;
-    onPendingCountChange?.(pendingCount);
-    onCountsChange?.({ pendingTickets: pendingCount, activeFeed, activePromos });
-  }, [tickets, feedPosts, promos, onPendingCountChange, onCountsChange]);
+    onPendingCountChange?.(totalPending);
+    onCountsChange?.({ pendingTickets: totalPending, activeFeed, activePromos });
+  }, [tickets, mapTickets, feedPosts, promos, onPendingCountChange, onCountsChange]);
 
   const loadAllData = useCallback(async () => {
     if (isDemo) return;
     try {
       setLoading(true);
-      const [reqRes, feedRes, promoRes] = await Promise.all([
+      const [reqRes, mapReqRes, feedRes, promoRes] = await Promise.all([
         fetch('/api/publication-requests?scope=admin'),
+        fetch('/api/map-requests?scope=admin'),
         fetch('/api/feed-posts?scope=admin'),
         fetch('/api/admin/promos'),
       ]);
 
-      const [reqData, feedData, promoData] = await Promise.all([
+      const [reqData, mapReqData, feedData, promoData] = await Promise.all([
         reqRes.json().catch(() => ({})),
+        mapReqRes.json().catch(() => ({})),
         feedRes.json().catch(() => ({})),
         promoRes.json().catch(() => ({})),
       ]);
 
       if (reqRes.ok && Array.isArray(reqData.requests)) {
         setTickets(reqData.requests);
+      }
+      if (mapReqRes.ok && Array.isArray(mapReqData.requests)) {
+        setMapTickets(mapReqData.requests);
       }
       if (feedRes.ok && Array.isArray(feedData.posts)) {
         setFeedPosts(feedData.posts);
@@ -347,6 +360,60 @@ export function PublicationsControlCenter({
       setTickets((prev) => prev.filter((t) => t.id !== ticketId));
     } catch (err: unknown) {
       notify('err', err instanceof Error ? err.message : 'Error al eliminar ticket.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleProcessMapTicket(
+    req: MapPinRequest,
+    action: 'approve' | 'reject'
+  ) {
+    try {
+      setBusyId(req.id);
+      const res = await fetch('/api/map-requests', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: req.id,
+          action,
+          admin_notes: mapAdminNotes[req.id]?.trim() || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'No se pudo procesar la solicitud.');
+
+      setMapTickets((prev) =>
+        prev.map((item) => (item.id === req.id ? (data.request as MapPinRequest) : item))
+      );
+      notify(
+        'ok',
+        action === 'approve'
+          ? req.request_type === 'event_join'
+            ? `¡${req.store?.name || 'Local'} aprobado en el evento!`
+            : `¡Punto de ${req.store?.name || 'Local'} publicado en el Paseo Gastronómico!`
+          : 'Solicitud de mapa marcada como rechazada.',
+        action === 'approve' ? '/mapa' : undefined,
+        action === 'approve' ? 'Ver Paseo' : undefined
+      );
+    } catch (err: unknown) {
+      notify('err', err instanceof Error ? err.message : 'Error al procesar solicitud.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDeleteMapTicket(reqId: string) {
+    if (!confirm('¿Eliminar esta solicitud del historial?')) return;
+    try {
+      setBusyId(reqId);
+      const res = await fetch(`/api/map-requests?id=${encodeURIComponent(reqId)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error('No se pudo eliminar.');
+      setMapTickets((prev) => prev.filter((r) => r.id !== reqId));
+    } catch (err: unknown) {
+      notify('err', err instanceof Error ? err.message : 'Error al eliminar.');
     } finally {
       setBusyId(null);
     }
@@ -934,7 +1001,14 @@ export function PublicationsControlCenter({
   const approvedTicketsCount = tickets.filter((t) => t.status === 'approved').length;
   const rejectedTicketsCount = tickets.filter((t) => t.status === 'rejected').length;
 
+  const pendingMapTicketsCount = mapTickets.filter((t) => t.status === 'pending').length;
+  const approvedMapTicketsCount = mapTickets.filter((t) => t.status === 'approved').length;
+  const rejectedMapTicketsCount = mapTickets.filter((t) => t.status === 'rejected').length;
+
   const filteredTickets = tickets.filter((t) =>
+    ticketFilter === 'all' ? true : t.status === ticketFilter
+  );
+  const filteredMapTickets = mapTickets.filter((t) =>
     ticketFilter === 'all' ? true : t.status === ticketFilter
   );
 
@@ -1005,27 +1079,79 @@ export function PublicationsControlCenter({
          ===================================================================== */}
       {section === 'tickets' && (
         <div className="space-y-4">
+          {/* Selector de categoría de tickets: Promos/Muros vs Mapa/Eventos */}
+          <div className="grid grid-cols-2 gap-2 rounded-2xl border border-black/[0.06] bg-white p-1.5 shadow-soft sm:inline-flex">
+            <button
+              type="button"
+              onClick={() => setTicketCategory('promos')}
+              className={cn(
+                'btn h-9 rounded-xl px-4 text-xs font-bold',
+                ticketCategory === 'promos'
+                  ? 'bg-ink text-white shadow-sm'
+                  : 'text-muted hover:bg-canvas hover:text-ink'
+              )}
+            >
+              <Flame className="h-3.5 w-3.5 shrink-0" />
+              <span>Promos y Muros</span>
+              {pendingTicketsCount > 0 && (
+                <span className="ml-1 inline-flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1.5 text-[10px] font-extrabold text-white">
+                  {pendingTicketsCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTicketCategory('map')}
+              className={cn(
+                'btn h-9 rounded-xl px-4 text-xs font-bold',
+                ticketCategory === 'map'
+                  ? 'bg-ink text-white shadow-sm'
+                  : 'text-muted hover:bg-canvas hover:text-ink'
+              )}
+            >
+              <MapPin className="h-3.5 w-3.5 shrink-0" />
+              <span>Mapa y Eventos</span>
+              {pendingMapTicketsCount > 0 && (
+                <span className="ml-1 inline-flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-amber-500 px-1.5 text-[10px] font-extrabold text-neutral-950">
+                  {pendingMapTicketsCount}
+                </span>
+              )}
+            </button>
+          </div>
+
           <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
             <div>
               <div className="flex items-center gap-2">
                 <Inbox className="h-4 w-4 text-ink" />
                 <h3 className="text-base font-bold text-ink">
-                  Solicitudes de Publicación de Locales
+                  {ticketCategory === 'promos'
+                    ? 'Solicitudes de Promociones y Publicaciones'
+                    : 'Solicitudes de Puntos en Mapa y Eventos'}
                 </h3>
               </div>
               <p className="mt-0.5 text-xs text-muted">
-                Revisá, editá y aprobá los tickets enviados por los negocios (ej. Dulcea Cafe) para publicarlos en un clic.
+                {ticketCategory === 'promos'
+                  ? 'Revisá, contactá por WhatsApp si hace falta, y aprobá los tickets de promociones.'
+                  : 'Verificá ubicaciones antes de publicarlas en el Paseo Gastronómico y contactá al dueño por WhatsApp en 1 clic.'}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
               {(
-                [
-                  ['pending', `Pendientes (${pendingTicketsCount})`],
-                  ['approved', `Aprobadas (${approvedTicketsCount})`],
-                  ['rejected', `Rechazadas (${rejectedTicketsCount})`],
-                  ['all', `Todas (${tickets.length})`],
-                ] as const
+                ticketCategory === 'promos'
+                  ? ([
+                      ['pending', `Pendientes (${pendingTicketsCount})`],
+                      ['approved', `Aprobadas (${approvedTicketsCount})`],
+                      ['rejected', `Rechazadas (${rejectedTicketsCount})`],
+                      ['all', `Todas (${tickets.length})`],
+                    ] as const)
+                  : ([
+                      ['pending', `Pendientes (${pendingMapTicketsCount})`],
+                      ['approved', `Aprobadas (${approvedMapTicketsCount})`],
+                      ['rejected', `Rechazadas (${rejectedMapTicketsCount})`],
+                      ['all', `Todas (${mapTickets.length})`],
+                    ] as const)
               ).map(([key, label]) => (
                 <button
                   key={key}
@@ -1052,7 +1178,207 @@ export function PublicationsControlCenter({
             </div>
           </div>
 
-          {loading ? (
+          {/* BANDEJA 2: SOLICITUDES DE MAPA Y EVENTOS */}
+          {ticketCategory === 'map' ? (
+            loading ? (
+              <div className="card flex items-center justify-center py-12 text-muted">
+                <Loader2 className="h-5 w-5 animate-spin" />
+              </div>
+            ) : filteredMapTickets.length === 0 ? (
+              <div className="card p-10 text-center">
+                <MapPin className="mx-auto h-8 w-8 text-subtle" />
+                <p className="mt-2 text-sm font-semibold text-ink">
+                  No hay solicitudes de mapa en esta bandeja
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  Cuando un negocio pida ubicar su punto o sumarse a un evento, aparecerá aquí para que lo verifiques.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredMapTickets.map((req) => {
+                  const isBusy = busyId === req.id;
+                  const storeName = req.store?.name || 'Local';
+                  const storeSlug = req.store?.slug;
+                  const isTruck = req.store?.business_type === 'food_truck';
+                  const wpMsg = encodeURIComponent(
+                    `Hola! Te escribimos desde la administración de Carta App por tu solicitud en el Paseo Gastronómico para ${storeName}.`
+                  );
+
+                  return (
+                    <article
+                      key={req.id}
+                      className="card w-full min-w-0 overflow-hidden p-4 sm:p-5 space-y-3.5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          {req.request_type === 'pin' && req.food_type ? (
+                            <GhibliFoodIcon type={req.food_type} size={40} />
+                          ) : (
+                            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-fuchsia-600 text-lg text-white">
+                              🎪
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-sm font-bold text-ink">
+                                {isTruck ? '🚚 ' : '🏪 '}
+                                {storeName}
+                              </span>
+                              {storeSlug && (
+                                <a
+                                  href={`/p/${storeSlug}?view=catalogo`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-0.5 rounded-full bg-canvas px-2 py-0.5 font-mono text-[11px] text-muted hover:text-ink"
+                                >
+                                  /p/{storeSlug} <ExternalLink className="h-2.5 w-2.5" />
+                                </a>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-subtle">
+                              {formatShortDate(req.created_at)} ·{' '}
+                              <strong className="text-ink">
+                                {req.request_type === 'event_join'
+                                  ? `Adhesión a evento: ${req.event?.title || 'Evento'}`
+                                  : 'Colocar / mover punto en Paseo Gastronómico'}
+                              </strong>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {req.status === 'pending' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                              <Clock className="h-3 w-3" /> Pendiente
+                            </span>
+                          )}
+                          {req.status === 'approved' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                              <CheckCircle2 className="h-3 w-3" /> Aprobada
+                            </span>
+                          )}
+                          {req.status === 'rejected' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-2.5 py-0.5 text-[11px] font-bold text-red-700">
+                              <XCircle className="h-3 w-3" /> Rechazada
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteMapTicket(req.id)}
+                            className="icon-btn h-7 w-7 hover:text-red-600"
+                            title="Eliminar registro"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Detalles del punto o evento + link a Google Maps y botón WhatsApp al dueño */}
+                      <div className="rounded-2xl border border-black/[0.06] bg-canvas/60 p-3 space-y-2 text-xs">
+                        {req.request_type === 'pin' && req.lat != null && req.lng != null && (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] text-muted">
+                              📍 Coordenadas: {req.lat.toFixed(5)}, {req.lng.toFixed(5)}
+                            </span>
+                            <a
+                              href={`https://www.google.com/maps?q=${req.lat},${req.lng}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-ink ring-1 ring-black/10 hover:bg-canvas"
+                            >
+                              <MapPin className="h-3 w-3 text-rose-600" />
+                              Verificar en Google Maps
+                              <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                          </div>
+                        )}
+
+                        {req.request_type === 'event_join' && req.event && (
+                          <p className="font-semibold text-fuchsia-900">
+                            🎪 {req.event.title}
+                            {req.event.address_label ? ` · ${req.event.address_label}` : ''}
+                            {req.remove_loose_pin
+                              ? ' (retirará su pin suelto al aprobarse)'
+                              : ''}
+                          </p>
+                        )}
+
+                        {req.note && (
+                          <p className="text-ink/85">
+                            <strong>Nota del dueño:</strong> {req.note}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] pt-2">
+                          <span className="text-[11px] text-muted">
+                            Contacto del negocio:{' '}
+                            <strong className="font-mono text-ink">
+                              +{req.contact_whatsapp}
+                            </strong>
+                          </span>
+                          <a
+                            href={`https://wa.me/${req.contact_whatsapp}?text=${wpMsg}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#25D366] px-3 text-[11px] font-bold text-neutral-950 shadow-xs transition hover:brightness-95"
+                          >
+                            <WhatsAppIcon className="h-3.5 w-3.5" />
+                            <span>Contactar dueño por WhatsApp</span>
+                          </a>
+                        </div>
+                      </div>
+
+                      {req.admin_notes && req.status !== 'pending' && (
+                        <p className="rounded-xl bg-canvas px-3 py-2 text-xs text-muted">
+                          <strong className="text-ink">Respuesta enviada:</strong> {req.admin_notes}
+                        </p>
+                      )}
+
+                      {req.status === 'pending' && (
+                        <div className="space-y-2.5 border-t border-black/[0.06] pt-3">
+                          <input
+                            type="text"
+                            maxLength={500}
+                            value={mapAdminNotes[req.id] || ''}
+                            onChange={(e) =>
+                              setMapAdminNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
+                            }
+                            placeholder="Nota opcional para el dueño (ej: Ubicación verificada / Por favor confirmá la altura)"
+                            className="input h-9 text-xs"
+                          />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleProcessMapTicket(req, 'approve')}
+                              className="btn-primary h-9 bg-emerald-600 px-4 text-xs hover:bg-emerald-700"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Check className="h-3.5 w-3.5" />
+                              )}
+                              <span>Aprobar y Publicar en el Mapa</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleProcessMapTicket(req, 'reject')}
+                              className="btn-secondary h-9 border-red-200 px-3.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+                            >
+                              <X className="h-3.5 w-3.5" /> Rechazar
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )
+          ) : loading ? (
             <div className="card flex items-center justify-center py-12 text-muted">
               <Loader2 className="h-5 w-5 animate-spin" />
             </div>
@@ -1124,6 +1450,20 @@ export function PublicationsControlCenter({
                       </div>
 
                       <div className="flex items-center gap-1.5">
+                        {ticket.store?.whatsapp && (
+                          <a
+                            href={`https://wa.me/${ticket.store.whatsapp}?text=${encodeURIComponent(
+                              `Hola! Te escribimos desde la administración de Carta App por tu solicitud de publicación para ${storeName}.`
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-7 items-center gap-1 rounded-full bg-[#25D366] px-2.5 text-[10.5px] font-bold text-neutral-950 transition hover:brightness-95"
+                            title={`Contactar a ${storeName} por WhatsApp`}
+                          >
+                            <WhatsAppIcon className="h-3 w-3" />
+                            <span>WhatsApp</span>
+                          </a>
+                        )}
                         {ticket.status === 'pending' && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
                             <Clock className="h-3 w-3" /> Pendiente

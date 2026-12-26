@@ -1381,5 +1381,73 @@ create policy "gastro_event_participants: retirar propio local" on public.gastro
   using (public.is_store_owner(store_id));
 
 -- =============================================================================
+-- 12. MODERACIÓN ANTI-TROLLEO: SOLICITUDES DE UBICACIÓN EN EL MAPA Y ADHESIÓN A EVENTOS
+-- =============================================================================
+
+revoke insert on table public.gastro_event_participants from authenticated;
+drop policy if exists "gastro_event_participants: adherir propio local" on public.gastro_event_participants;
+
+create table if not exists public.map_pin_requests (
+  id               uuid primary key default gen_random_uuid(),
+  store_id         uuid not null references public.stores(id) on delete cascade,
+  created_by       uuid not null references auth.users(id) on delete cascade default auth.uid(),
+  request_type     text not null default 'pin'
+    check (request_type in ('pin', 'event_join')),
+  lat              double precision check (lat is null or (lat between -90 and 90)),
+  lng              double precision check (lng is null or (lng between -180 and 180)),
+  food_type        text check (food_type is null or food_type in (
+    'ramen', 'burger', 'pizza', 'sushi', 'beer', 'coffee', 'cake', 'onigiri', 'taco', 'salad'
+  )),
+  title            text check (title is null or char_length(title) <= 80),
+  note             text check (note is null or char_length(note) <= 220),
+  event_id         uuid references public.gastro_events(id) on delete cascade,
+  remove_loose_pin boolean not null default false,
+  contact_whatsapp text not null check (contact_whatsapp ~ '^[0-9]{8,15}$'),
+  status           text not null default 'pending'
+    check (status in ('pending', 'approved', 'rejected')),
+  admin_notes      text check (admin_notes is null or char_length(admin_notes) <= 500),
+  reviewed_at      timestamptz,
+  reviewed_by      uuid references auth.users(id) on delete set null,
+  created_at       timestamptz not null default now(),
+  constraint map_pin_requests_payload_check check (
+    (request_type = 'pin' and lat is not null and lng is not null and food_type is not null)
+    or
+    (request_type = 'event_join' and event_id is not null)
+  )
+);
+
+create index if not exists map_pin_requests_status_created_idx on public.map_pin_requests (status, created_at desc);
+create index if not exists map_pin_requests_owner_created_idx on public.map_pin_requests (created_by, created_at desc);
+create index if not exists map_pin_requests_store_id_idx on public.map_pin_requests (store_id);
+create index if not exists map_pin_requests_event_id_idx on public.map_pin_requests (event_id);
+create index if not exists map_pin_requests_reviewed_by_idx on public.map_pin_requests (reviewed_by);
+
+alter table public.map_pin_requests enable row level security;
+revoke all on table public.map_pin_requests from anon, authenticated;
+grant select, insert, delete on table public.map_pin_requests to authenticated;
+grant all on table public.map_pin_requests to service_role;
+
+drop policy if exists "map_pin_requests: lectura del dueño" on public.map_pin_requests;
+create policy "map_pin_requests: lectura del dueño" on public.map_pin_requests
+  for select to authenticated
+  using (created_by = (select auth.uid()));
+
+drop policy if exists "map_pin_requests: alta del dueño" on public.map_pin_requests;
+create policy "map_pin_requests: alta del dueño" on public.map_pin_requests
+  for insert to authenticated
+  with check (
+    created_by = (select auth.uid())
+    and public.is_store_owner(store_id)
+    and status = 'pending'
+    and reviewed_at is null
+    and reviewed_by is null
+  );
+
+drop policy if exists "map_pin_requests: cancelar pendiente del dueño" on public.map_pin_requests;
+create policy "map_pin_requests: cancelar pendiente del dueño" on public.map_pin_requests
+  for delete to authenticated
+  using (created_by = (select auth.uid()) and status = 'pending');
+
+-- =============================================================================
 -- ¡FIN DEL SCRIPT! Todo configurado y blindado exitosamente.
 -- =============================================================================

@@ -280,5 +280,43 @@ export type PublicationRequest = {
   } | null;
 };
 
+export type MapPinRequestType = 'pin' | 'event_join';
+
+/** Ticket de solicitud para colocar/mover un punto en el Paseo Gastronómico o adherirse a un Evento (requiere aprobación Admin) */
+export type MapPinRequest = {
+  id: string;
+  store_id: string;
+  created_by: string;
+  request_type: MapPinRequestType;
+  lat?: number | null;
+  lng?: number | null;
+  food_type?: GhibliFoodType | null;
+  title?: string | null;
+  note?: string | null;
+  event_id?: string | null;
+  remove_loose_pin?: boolean;
+  contact_whatsapp: string;
+  status: PublicationRequestStatus;
+  admin_notes?: string | null;
+  reviewed_at?: string | null;
+  reviewed_by?: string | null;
+  created_at: string;
+  store?: {
+    id: string;
+    name: string;
+    slug: string;
+    whatsapp: string;
+    logo_url: string | null;
+    business_type?: BusinessType;
+  } | null;
+  event?: {
+    id: string;
+    title: string;
+    address_label?: string | null;
+    lat: number;
+    lng: number;
+  } | null;
+};
+
 
 

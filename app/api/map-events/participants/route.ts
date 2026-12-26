@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
-import { isSuperAdminUser } from '@/lib/auth/admin';
+import { isSuperAdminUser, requireSuperAdmin } from '@/lib/auth/admin';
 import { isStorePubliclyActive } from '@/lib/billing/entitlements';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
@@ -11,19 +11,23 @@ export const dynamic = 'force-dynamic';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * POST: Un dueño adhiere su negocio o Food Truck seleccionado a un Punto de Evento activo.
- * Opcionalmente mueve (elimina) su pin suelto del mapa si trasladó el Food Truck al evento.
+ * POST: Adhesión directa a un Punto de Evento (exclusivo Super-Admin).
+ * Los dueños deben enviar una solicitud en /api/map-requests sujeta a aprobación admin.
  */
 export async function POST(req: Request) {
   try {
-    const supabase = createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'Iniciá sesión para adherir tu negocio.' }, { status: 401 });
+    const auth = await requireSuperAdmin();
+    if (!auth.authorized) {
+      return NextResponse.json(
+        {
+          error:
+            'Adherir un negocio a un evento requiere aprobación de un administrador. Enviá una solicitud desde Local → Mapa.',
+        },
+        { status: auth.status }
+      );
     }
+
+    const user = auth.user;
 
     const body = await req.json().catch(() => null);
     if (!body) {
@@ -60,11 +64,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Este evento ya no está activo.' }, { status: 404 });
     }
 
-    if (!storeRow || storeRow.created_by !== user.id) {
-      return NextResponse.json(
-        { error: 'No tenés permisos para adherir este negocio.' },
-        { status: 403 }
-      );
+    if (!storeRow) {
+      return NextResponse.json({ error: 'El negocio indicado no existe.' }, { status: 404 });
     }
 
     const store = storeRow as Store;

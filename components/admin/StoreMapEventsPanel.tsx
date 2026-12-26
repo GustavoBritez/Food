@@ -4,22 +4,32 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarDays,
-  Check,
   CheckCircle2,
+  Clock,
   ExternalLink,
   Loader2,
   LocateFixed,
   MapPin,
   Minus,
   Plus,
+  Send,
+  ShieldCheck,
   Store as StoreIcon,
   Trash2,
   Truck,
+  XCircle,
 } from 'lucide-react';
 import { GhibliFoodIcon, GHIBLI_FOOD_CATALOG } from '@/components/map/GhibliFoodIcons';
+import { WhatsAppIcon } from '@/components/WhatsAppIcon';
 import { DEMO_GASTRO_EVENTS } from '@/lib/demo';
-import type { GastroEvent, GastroMapMarker, GhibliFoodType, Store } from '@/lib/types';
-import { cn } from '@/lib/utils';
+import type {
+  GastroEvent,
+  GastroMapMarker,
+  GhibliFoodType,
+  MapPinRequest,
+  Store,
+} from '@/lib/types';
+import { cn, normalizeWhatsapp } from '@/lib/utils';
 
 type Props = {
   store: Store;
@@ -72,8 +82,11 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
     suggestFoodIcon(store.category_tag)
   );
   const [pinNote, setPinNote] = useState('');
+  const [contactWhatsapp, setContactWhatsapp] = useState(store.whatsapp || '');
+
+  const [myRequests, setMyRequests] = useState<MapPinRequest[]>([]);
   const [loadingPin, setLoadingPin] = useState(!isDemo);
-  const [savingPin, setSavingPin] = useState(false);
+  const [submittingPin, setSubmittingPin] = useState(false);
   const [removingPin, setRemovingPin] = useState(false);
 
   const [events, setEvents] = useState<GastroEvent[]>(() =>
@@ -103,11 +116,12 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
 
   useEffect(() => {
     setMoveTruckToEvent(isFoodTruck);
-  }, [isFoodTruck, store.id]);
+    setContactWhatsapp(store.whatsapp || '');
+  }, [isFoodTruck, store.id, store.whatsapp]);
 
   useEffect(() => {
     if (!feedback) return;
-    const t = setTimeout(() => setFeedback(null), 4500);
+    const t = setTimeout(() => setFeedback(null), 5000);
     return () => clearTimeout(t);
   }, [feedback]);
 
@@ -129,13 +143,15 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
     try {
       setLoadingPin(true);
       setLoadingEvents(true);
-      const [pinRes, evRes] = await Promise.all([
+      const [pinRes, evRes, reqRes] = await Promise.all([
         fetch(`/api/map-markers?store_id=${encodeURIComponent(store.id)}`),
         fetch('/api/map-events'),
+        fetch(`/api/map-requests?store_id=${encodeURIComponent(store.id)}`),
       ]);
-      const [pinData, evData] = await Promise.all([
+      const [pinData, evData, reqData] = await Promise.all([
         pinRes.json().catch(() => ({})),
         evRes.json().catch(() => ({})),
+        reqRes.json().catch(() => ({})),
       ]);
 
       const foundPin = (pinData.marker as GastroMapMarker | null) ?? null;
@@ -153,6 +169,9 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
 
       if (Array.isArray(evData.events)) {
         setEvents(evData.events);
+      }
+      if (Array.isArray(reqData.requests)) {
+        setMyRequests(reqData.requests);
       }
     } catch {
       /* noop */
@@ -252,7 +271,7 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
     );
   }
 
-  async function handleSaveOwnPin() {
+  async function handleRequestPin() {
     if (!pinCoords) {
       setFeedback({
         type: 'err',
@@ -261,59 +280,75 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
       return;
     }
 
+    const cleanWp = normalizeWhatsapp(contactWhatsapp || store.whatsapp || '');
+    if (!/^[0-9]{8,15}$/.test(cleanWp)) {
+      setFeedback({
+        type: 'err',
+        text: 'Ingresá un WhatsApp de contacto válido (8 a 15 dígitos) para este negocio.',
+      });
+      return;
+    }
+
     if (isDemo) {
-      const demoSaved: GastroMapMarker = {
-        id: `demo-owner-${store.id}`,
+      const demoReq: MapPinRequest = {
+        id: `demo-mapreq-${Date.now()}`,
+        store_id: store.id,
+        created_by: 'demo-user',
+        request_type: 'pin',
         lat: pinCoords.lat,
         lng: pinCoords.lng,
         food_type: foodType,
         title: store.name,
         note: pinNote.trim() || null,
-        store_id: store.id,
-        store_slug: store.slug,
-        owner_managed: true,
-        business_type: isFoodTruck ? 'food_truck' : 'local',
+        contact_whatsapp: cleanWp,
+        status: 'pending',
         created_at: new Date().toISOString(),
       };
-      setMyPin(demoSaved);
-      setFeedback({ type: 'ok', text: '¡Ubicación guardada en el Paseo Gastronómico!' });
+      setMyRequests((prev) => [demoReq, ...prev]);
+      setFeedback({
+        type: 'ok',
+        text: '¡Solicitud enviada! Un administrador aprobará tu punto en el Paseo Gastronómico.',
+      });
       return;
     }
 
     try {
-      setSavingPin(true);
-      const res = await fetch('/api/map-markers', {
-        method: 'PUT',
+      setSubmittingPin(true);
+      const res = await fetch('/api/map-requests', {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           store_id: store.id,
+          request_type: 'pin',
           lat: pinCoords.lat,
           lng: pinCoords.lng,
           food_type: foodType,
           title: store.name,
           note: pinNote.trim() || null,
+          contact_whatsapp: cleanWp,
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'No se pudo guardar tu ubicación.');
+      if (!res.ok) throw new Error(data.error || 'No se pudo enviar la solicitud.');
 
-      setMyPin(data.marker as GastroMapMarker);
+      setMyRequests((prev) => [data.request as MapPinRequest, ...prev]);
       setFeedback({
         type: 'ok',
-        text: `¡Listo! "${store.name}" ya está ubicado en el Paseo Gastronómico sin necesidad de aprobación.`,
+        text: `¡Solicitud enviada! Un administrador revisará la ubicación de "${store.name}" antes de publicarla en el Paseo Gastronómico.`,
       });
     } catch (err: unknown) {
       setFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Error guardando punto en el mapa.',
+        text: err instanceof Error ? err.message : 'Error enviando solicitud.',
       });
     } finally {
-      setSavingPin(false);
+      setSubmittingPin(false);
     }
   }
 
   async function handleRemoveOwnPin() {
     if (!myPin) return;
+    if (!confirm(`¿Retirar el punto actual de "${store.name}" del Paseo Gastronómico?`)) return;
     if (isDemo) {
       setMyPin(null);
       setPinCoords(null);
@@ -341,83 +376,50 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
     }
   }
 
-  async function handleJoinEvent(ev: GastroEvent) {
+  async function handleRequestJoinEvent(ev: GastroEvent) {
+    const cleanWp = normalizeWhatsapp(contactWhatsapp || store.whatsapp || '');
+    if (!/^[0-9]{8,15}$/.test(cleanWp)) {
+      setFeedback({
+        type: 'err',
+        text: 'Ingresá un WhatsApp de contacto válido arriba para que el admin pueda contactarte.',
+      });
+      return;
+    }
+
     if (isDemo) {
-      setEvents((prev) =>
-        prev.map((item) =>
-          item.id === ev.id
-            ? {
-                ...item,
-                participants: [
-                  ...item.participants.filter((p) => p.store_id !== store.id),
-                  {
-                    id: `demo-join-${Date.now()}`,
-                    event_id: ev.id,
-                    store_id: store.id,
-                    note: eventNotes[ev.id]?.trim() || null,
-                    created_at: new Date().toISOString(),
-                    store: {
-                      id: store.id,
-                      name: store.name,
-                      slug: store.slug,
-                      whatsapp: store.whatsapp,
-                      logo_url: store.logo_url,
-                      tagline: store.tagline,
-                      category_tag: store.category_tag,
-                      business_type: isFoodTruck ? 'food_truck' : 'local',
-                    },
-                  },
-                ],
-              }
-            : item
-        )
-      );
-      setFeedback({ type: 'ok', text: `¡${store.name} adherido a "${ev.title}"!` });
+      setFeedback({
+        type: 'ok',
+        text: `¡Solicitud enviada para unir "${store.name}" a "${ev.title}"!`,
+      });
       return;
     }
 
     try {
       setJoiningEventId(ev.id);
-      const res = await fetch('/api/map-events/participants', {
+      const res = await fetch('/api/map-requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          event_id: ev.id,
           store_id: store.id,
+          request_type: 'event_join',
+          event_id: ev.id,
           note: eventNotes[ev.id]?.trim() || null,
           remove_loose_pin: isFoodTruck && moveTruckToEvent && Boolean(myPin),
+          contact_whatsapp: cleanWp,
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'No se pudo adherir al evento.');
+      if (!res.ok) throw new Error(data.error || 'No se pudo enviar la solicitud.');
 
-      setEvents((prev) =>
-        prev.map((item) =>
-          item.id === ev.id
-            ? {
-                ...item,
-                participants: [
-                  ...item.participants.filter((p) => p.store_id !== store.id),
-                  data.participant,
-                ],
-              }
-            : item
-        )
-      );
-
-      if (isFoodTruck && moveTruckToEvent && myPin) {
-        setMyPin(null);
-        setPinCoords(null);
-      }
-
+      setMyRequests((prev) => [data.request as MapPinRequest, ...prev]);
       setFeedback({
         type: 'ok',
-        text: `¡${store.name} ya aparece dentro del evento "${ev.title}" en el Paseo Gastronómico!`,
+        text: `¡Solicitud enviada! Cuando el administrador la apruebe, "${store.name}" aparecerá en "${ev.title}".`,
       });
     } catch (err: unknown) {
       setFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Error al adherirse al evento.',
+        text: err instanceof Error ? err.message : 'Error al solicitar adhesión.',
       });
     } finally {
       setJoiningEventId(null);
@@ -469,6 +471,20 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
     }
   }
 
+  async function handleCancelRequest(reqId: string) {
+    if (!confirm('¿Cancelar esta solicitud pendiente?')) return;
+    if (isDemo || reqId.startsWith('demo-')) {
+      setMyRequests((prev) => prev.filter((r) => r.id !== reqId));
+      return;
+    }
+    const res = await fetch(`/api/map-requests?id=${encodeURIComponent(reqId)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      setMyRequests((prev) => prev.filter((r) => r.id !== reqId));
+    }
+  }
+
   return (
     <div className="space-y-5 animate-fade-in">
       {feedback && (
@@ -484,8 +500,33 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
         </div>
       )}
 
+      {/* Aviso de moderación + WhatsApp de contacto por negocio */}
+      <div className="rounded-2xl border border-amber-500/25 bg-amber-500/[0.07] p-3.5 space-y-2.5">
+        <div className="flex items-start gap-2.5">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />
+          <p className="text-[11.5px] leading-relaxed text-amber-950">
+            Para mantener el <strong>Paseo Gastronómico</strong> verificado y libre de ubicaciones falsas, cada punto nuevo, cambio de lugar o adhesión a evento pasa por <strong>aprobación del administrador</strong>.
+          </p>
+        </div>
+
+        <div>
+          <label className="mb-1 flex items-center gap-1.5 text-[11px] font-bold text-ink">
+            <WhatsAppIcon className="h-3.5 w-3.5 text-whatsapp" />
+            WhatsApp de contacto de &ldquo;{store.name}&rdquo; (para el administrador)
+          </label>
+          <input
+            type="tel"
+            required
+            placeholder="Ej: 5491123456789"
+            value={contactWhatsapp}
+            onChange={(e) => setContactWhatsapp(e.target.value)}
+            className="input h-9 bg-white text-xs font-medium"
+          />
+        </div>
+      </div>
+
       {/* =====================================================================
-          1. MI PUNTO PROPIO EN EL PASEO GASTRONÓMICO (SIN SOLICITUD)
+          1. SOLICITAR UBICACIÓN EN EL PASEO GASTRONÓMICO
          ===================================================================== */}
       <div className="space-y-3 rounded-2xl border border-black/[0.07] bg-canvas/50 p-3.5 sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -497,13 +538,13 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
                 <StoreIcon className="h-4 w-4 text-ink" />
               )}
               <h3 className="text-sm font-bold text-ink">
-                Mi punto en el Paseo Gastronómico
+                Solicitar punto en el Paseo Gastronómico
               </h3>
             </div>
             <p className="mt-0.5 text-[11.5px] text-muted">
-              {isFoodTruck
-                ? `Tocá el mapa para ubicar o mover tu Food Truck "${store.name}" cuando quieras, sin esperar aprobación.`
-                : `Marcá la ubicación exacta de "${store.name}" en el mapa. Aparece al instante.`}
+              {myPin
+                ? `Tu negocio ya tiene un punto aprobado en el mapa. Si lo movés, enviaremos la nueva ubicación para aprobación.`
+                : `Marcá el punto exacto de "${store.name}" y enviá la solicitud para que el admin la apruebe.`}
             </p>
           </div>
 
@@ -548,7 +589,6 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
             ))}
           </div>
 
-          {/* Mostrar también los Puntos de Evento activos como referencia en el mini mapa */}
           {events.map((ev) => {
             const ex = lngToWorldX(ev.lng, zoom) - (centerWX - mapSize.w / 2);
             const ey = latToWorldY(ev.lat, zoom) - (centerWY - mapSize.h / 2);
@@ -566,7 +606,6 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
             );
           })}
 
-          {/* Pin actual del negocio */}
           {pinCoords && (
             <div
               style={{
@@ -579,7 +618,6 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
             </div>
           )}
 
-          {/* Controles flotantes del mini mapa */}
           <div
             data-mini-ui="true"
             className="absolute right-2.5 top-2.5 z-30 flex flex-col gap-1.5"
@@ -612,12 +650,11 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
 
           <div className="pointer-events-none absolute bottom-2 left-2.5 z-20 rounded-full bg-black/70 px-2.5 py-1 text-[10.5px] font-semibold text-white backdrop-blur-sm">
             {pinCoords
-              ? `Punto marcado (${pinCoords.lat.toFixed(4)}, ${pinCoords.lng.toFixed(4)})`
+              ? `Punto elegido (${pinCoords.lat.toFixed(4)}, ${pinCoords.lng.toFixed(4)})`
               : 'Tocá en el mapa para marcar tu ubicación'}
           </div>
         </div>
 
-        {/* Selector de ícono gastronómico */}
         <div>
           <span className="mb-1.5 block text-[11px] font-semibold text-muted">
             Ícono de tu negocio en el mapa
@@ -658,16 +695,18 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={savingPin || loadingPin}
-            onClick={handleSaveOwnPin}
+            disabled={submittingPin || loadingPin}
+            onClick={handleRequestPin}
             className="btn-primary h-9 flex-1 text-xs font-bold"
           >
-            {savingPin ? (
+            {submittingPin ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <MapPin className="h-3.5 w-3.5" />
+              <Send className="h-3.5 w-3.5" />
             )}
-            <span>{myPin ? 'Actualizar mi punto en el mapa' : 'Publicar mi punto en el mapa'}</span>
+            <span>
+              {myPin ? 'Solicitar cambio de ubicación' : 'Solicitar punto en el mapa'}
+            </span>
           </button>
 
           {myPin && (
@@ -682,14 +721,14 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
               ) : (
                 <Trash2 className="h-3.5 w-3.5" />
               )}
-              <span>Quitar</span>
+              <span>Quitar pin</span>
             </button>
           )}
         </div>
       </div>
 
       {/* =====================================================================
-          2. PUNTOS DE EVENTO ACTIVOS (ADHESIÓN DE FOOD TRUCKS Y LOCALES)
+          2. SOLICITAR ADHESIÓN A EVENTOS ACTIVOS
          ===================================================================== */}
       <div className="space-y-3 rounded-2xl border border-black/[0.07] bg-white p-3.5 sm:p-4">
         <div>
@@ -700,7 +739,7 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
             </h3>
           </div>
           <p className="mt-0.5 text-[11.5px] text-muted">
-            Sumá a <strong>{store.name}</strong> a cualquier Punto de Evento creado por el administrador para que los clientes vean tu carta al tocar el evento.
+            Enviá una solicitud para sumar a <strong>{store.name}</strong> a cualquier Punto de Evento activo.
           </p>
         </div>
 
@@ -712,7 +751,7 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
               onChange={(e) => setMoveTruckToEvent(e.target.checked)}
               className="h-4 w-4 rounded accent-amber-600"
             />
-            <span>Al unirme a un evento, quitar mi pin suelto del mapa (trasladar Food Truck)</span>
+            <span>Al aprobarse, retirar mi pin suelto del mapa (trasladar Food Truck al evento)</span>
           </label>
         )}
 
@@ -728,6 +767,12 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
           <div className="space-y-2.5">
             {events.map((ev) => {
               const joined = ev.participants.some((p) => p.store_id === store.id);
+              const pendingForEvent = myRequests.some(
+                (r) =>
+                  r.request_type === 'event_join' &&
+                  r.event_id === ev.id &&
+                  r.status === 'pending'
+              );
               const isBusy = joiningEventId === ev.id;
               return (
                 <div
@@ -757,14 +802,18 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
                       )}
                     </div>
 
-                    {joined && (
+                    {joined ? (
                       <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10.5px] font-bold text-emerald-800">
                         <CheckCircle2 className="h-3 w-3" /> Adherido
                       </span>
-                    )}
+                    ) : pendingForEvent ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[10.5px] font-bold text-amber-800">
+                        <Clock className="h-3 w-3" /> Pendiente
+                      </span>
+                    ) : null}
                   </div>
 
-                  {!joined ? (
+                  {!joined && !pendingForEvent ? (
                     <div className="flex flex-col gap-2 sm:flex-row">
                       <input
                         type="text"
@@ -779,18 +828,18 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => handleJoinEvent(ev)}
+                        onClick={() => handleRequestJoinEvent(ev)}
                         className="btn-primary h-9 shrink-0 px-3.5 text-xs font-bold"
                       >
                         {isBusy ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
-                          <Check className="h-3.5 w-3.5" />
+                          <Send className="h-3.5 w-3.5" />
                         )}
-                        <span>Unirme al evento</span>
+                        <span>Solicitar unirme</span>
                       </button>
                     </div>
-                  ) : (
+                  ) : joined ? (
                     <div className="flex items-center justify-between gap-2 pt-0.5">
                       <button
                         type="button"
@@ -808,20 +857,79 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
                         onClick={() => handleLeaveEvent(ev)}
                         className="btn-secondary h-8 px-3 text-[11px] font-semibold text-red-600 hover:bg-red-50"
                       >
-                        {isBusy ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          'Salir del evento'
-                        )}
+                        {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Salir del evento'}
                       </button>
                     </div>
-                  )}
+                  ) : null}
                 </div>
               );
             })}
           </div>
         )}
       </div>
+
+      {/* =====================================================================
+          3. HISTORIAL DE SOLICITUDES DE MAPA / EVENTOS DE ESTE NEGOCIO
+         ===================================================================== */}
+      {myRequests.length > 0 && (
+        <div className="space-y-2.5 rounded-2xl border border-black/[0.07] bg-white p-3.5 sm:p-4">
+          <h4 className="text-xs font-bold text-ink">
+            Mis solicitudes de Mapa y Eventos ({myRequests.length})
+          </h4>
+
+          <div className="space-y-2">
+            {myRequests.map((req) => (
+              <div
+                key={req.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-canvas/50 p-2.5"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {req.status === 'pending' && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-bold text-amber-800">
+                        <Clock className="h-3 w-3" /> Pendiente
+                      </span>
+                    )}
+                    {req.status === 'approved' && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-bold text-emerald-800">
+                        <CheckCircle2 className="h-3 w-3" /> Aprobada
+                      </span>
+                    )}
+                    {req.status === 'rejected' && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-[10.5px] font-bold text-red-700">
+                        <XCircle className="h-3 w-3" /> Rechazada
+                      </span>
+                    )}
+
+                    <span className="text-xs font-bold text-ink">
+                      {req.request_type === 'event_join'
+                        ? `🎪 Evento: ${req.event?.title || 'Evento'}`
+                        : '📍 Ubicación en el Paseo'}
+                    </span>
+                  </div>
+
+                  {req.note && <p className="truncate text-[11px] text-muted">{req.note}</p>}
+                  {req.admin_notes && (
+                    <p className="text-[11px] text-ink">
+                      <strong>Nota del admin:</strong> {req.admin_notes}
+                    </p>
+                  )}
+                </div>
+
+                {req.status === 'pending' && (
+                  <button
+                    type="button"
+                    onClick={() => handleCancelRequest(req.id)}
+                    className="btn-ghost h-7 px-2 text-[11px] text-red-600"
+                  >
+                    Cancelar
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

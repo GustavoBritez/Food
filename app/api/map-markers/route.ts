@@ -176,19 +176,24 @@ export async function POST(req: Request) {
 }
 
 /**
- * PUT: Permite al dueño autenticado ubicar o mover el ÚNICO pin propio de SU local/Food Truck
- * seleccionado en el Paseo Gastronómico sin necesidad de aprobación admin.
+ * PUT: Actualización directa del pin de un negocio (exclusivo Super-Admin).
+ * Los dueños de locales NO pueden escribir directo en el mapa; deben enviar
+ * una solicitud en /api/map-requests que requiere aprobación de un Administrador.
  */
 export async function PUT(req: Request) {
   try {
-    const supabase = createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: 'Iniciá sesión para ubicar tu local en el mapa.' }, { status: 401 });
+    const auth = await requireSuperAdmin();
+    if (!auth.authorized) {
+      return NextResponse.json(
+        {
+          error:
+            'Colocar o mover un punto en el mapa requiere aprobación de un administrador. Enviá una solicitud desde Local → Mapa.',
+        },
+        { status: auth.status }
+      );
     }
+
+    const user = auth.user;
 
     const body = await req.json().catch(() => null);
     if (!body) {
@@ -227,11 +232,8 @@ export async function PUT(req: Request) {
       .eq('id', storeId)
       .maybeSingle();
 
-    if (storeErr || !storeData || storeData.created_by !== user.id) {
-      return NextResponse.json(
-        { error: 'No tenés permisos para ubicar este negocio en el mapa.' },
-        { status: 403 }
-      );
+    if (storeErr || !storeData) {
+      return NextResponse.json({ error: 'El negocio indicado no existe.' }, { status: 404 });
     }
 
     const store = storeData as Store;
