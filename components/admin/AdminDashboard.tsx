@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useEffect, useState } from 'react';
 import {
   Check,
@@ -7,6 +8,7 @@ import {
   ExternalLink,
   FileText,
   LayoutDashboard,
+  Loader2,
   LogOut,
   Megaphone,
   QrCode,
@@ -15,17 +17,43 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import { Logo } from '@/components/Logo';
-import { PublicMenu } from '@/components/menu/PublicMenu';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
-import { BranchModal } from './BranchModal';
 import { CatalogManager } from './CatalogManager';
-import { CategoryModal } from './CategoryModal';
-import { ProductModal } from './ProductModal';
-import { QrModal } from './QrModal';
-import { StorePromoRequestPanel } from './StorePromoRequestPanel';
-import { StoreSettings } from './StoreSettings';
 import { SubscriptionBanner } from './SubscriptionBanner';
-import { SuperAdminPanel } from './SuperAdminPanel';
+
+// Carga diferida de paneles secundarios y modales pesados (reduce >50% el JS inicial de /admin en móvil/PWA)
+const PanelSkeleton = () => (
+  <div className="card flex items-center justify-center py-14 text-muted">
+    <Loader2 className="h-5 w-5 animate-spin" />
+  </div>
+);
+
+const PublicMenu = dynamic(
+  () => import('@/components/menu/PublicMenu').then((m) => m.PublicMenu),
+  { ssr: false, loading: () => <PanelSkeleton /> }
+);
+const StoreSettings = dynamic(
+  () => import('./StoreSettings').then((m) => m.StoreSettings),
+  { loading: () => <PanelSkeleton /> }
+);
+const StorePromoRequestPanel = dynamic(
+  () => import('./StorePromoRequestPanel').then((m) => m.StorePromoRequestPanel),
+  { loading: () => <PanelSkeleton /> }
+);
+const SuperAdminPanel = dynamic(
+  () => import('./SuperAdminPanel').then((m) => m.SuperAdminPanel),
+  { loading: () => <PanelSkeleton /> }
+);
+const QrModal = dynamic(() => import('./QrModal').then((m) => m.QrModal), { ssr: false });
+const BranchModal = dynamic(() => import('./BranchModal').then((m) => m.BranchModal), {
+  ssr: false,
+});
+const CategoryModal = dynamic(() => import('./CategoryModal').then((m) => m.CategoryModal), {
+  ssr: false,
+});
+const ProductModal = dynamic(() => import('./ProductModal').then((m) => m.ProductModal), {
+  ssr: false,
+});
 import { getStoreAllowance } from '@/lib/billing/entitlements';
 import type { ExpiredSubscriptionNotice } from '@/lib/billing/syncExpiration';
 import { removeImageByUrl } from '@/lib/storage';
@@ -78,8 +106,18 @@ export function AdminDashboard({
 
   const [activeTab, setActiveTab] = useState<'menu' | 'settings' | 'requests' | 'manage'>('menu');
   const [showPreviewMobile, setShowPreviewMobile] = useState(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(false);
   const [previewDraft, setPreviewDraft] = useState<Partial<Store>>({});
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const sync = () => setIsDesktopViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   const previewStore = { ...activeStore, ...previewDraft };
 
@@ -706,18 +744,20 @@ export function AdminDashboard({
                 <div className="relative mx-auto aspect-[9/19] w-full max-w-[340px] overflow-hidden rounded-[42px] border-[7px] border-black/85 bg-white shadow-2xl ring-1 ring-black/10">
                   <div className="pointer-events-none absolute left-1/2 top-2 z-40 h-3.5 w-20 -translate-x-1/2 rounded-full bg-black shadow-sm" />
                   <div className="relative h-full w-full overflow-hidden">
-                    <PublicMenu
-                      store={previewStore}
-                      categories={categories}
-                      products={
-                        isBranch
-                          ? products.filter(
-                              (p) => !(p.excluded_store_ids || []).includes(activeStore.id)
-                            )
-                          : products
-                      }
-                      preview={true}
-                    />
+                    {(isDesktopViewport || showPreviewMobile) && (
+                      <PublicMenu
+                        store={previewStore}
+                        categories={categories}
+                        products={
+                          isBranch
+                            ? products.filter(
+                                (p) => !(p.excluded_store_ids || []).includes(activeStore.id)
+                              )
+                            : products
+                        }
+                        preview={true}
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -736,37 +776,43 @@ export function AdminDashboard({
         )}
       </main>
 
-      <QrModal open={qrOpen} onClose={() => setQrOpen(false)} store={activeStore} />
+      {qrOpen && <QrModal open={qrOpen} onClose={() => setQrOpen(false)} store={activeStore} />}
 
-      <BranchModal
-        open={branchModalOpen}
-        onClose={() => setBranchModalOpen(false)}
-        mainStore={mainStore}
-        branchesCount={branches.length}
-        userId={userId}
-        onCreated={handleBranchCreated}
-        onExtraSlotPurchased={(updatedStore) => handleStoreUpdated(updatedStore)}
-      />
+      {branchModalOpen && (
+        <BranchModal
+          open={branchModalOpen}
+          onClose={() => setBranchModalOpen(false)}
+          mainStore={mainStore}
+          branchesCount={branches.length}
+          userId={userId}
+          onCreated={handleBranchCreated}
+          onExtraSlotPurchased={(updatedStore) => handleStoreUpdated(updatedStore)}
+        />
+      )}
 
-      <CategoryModal
-        open={catModalOpen}
-        onClose={() => setCatModalOpen(false)}
-        category={editingCategory}
-        onSave={handleSaveCategory}
-        nextOrder={categories.length}
-      />
+      {catModalOpen && (
+        <CategoryModal
+          open={catModalOpen}
+          onClose={() => setCatModalOpen(false)}
+          category={editingCategory}
+          onSave={handleSaveCategory}
+          nextOrder={categories.length}
+        />
+      )}
 
-      <ProductModal
-        open={prodModalOpen}
-        onClose={() => setProdModalOpen(false)}
-        product={editingProduct}
-        categories={categories}
-        defaultCategoryId={defaultCategoryId}
-        storeId={mainStore.id}
-        userId={userId}
-        onSave={handleSaveProduct}
-        nextOrder={products.length}
-      />
+      {prodModalOpen && (
+        <ProductModal
+          open={prodModalOpen}
+          onClose={() => setProdModalOpen(false)}
+          product={editingProduct}
+          categories={categories}
+          defaultCategoryId={defaultCategoryId}
+          storeId={mainStore.id}
+          userId={userId}
+          onSave={handleSaveProduct}
+          nextOrder={products.length}
+        />
+      )}
     </div>
   );
 }

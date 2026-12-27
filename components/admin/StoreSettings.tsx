@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -19,8 +20,19 @@ import {
   Truck,
 } from 'lucide-react';
 import { ClocheIcon } from '@/components/ClocheIcon';
-import { StoreMapEventsPanel } from '@/components/admin/StoreMapEventsPanel';
 import { removeImageByUrl, uploadImage } from '@/lib/storage';
+
+const StoreMapEventsPanel = dynamic(
+  () => import('@/components/admin/StoreMapEventsPanel').then((m) => m.StoreMapEventsPanel),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex items-center justify-center py-10 text-muted">
+        <Loader2 className="h-4 w-4 animate-spin" />
+      </div>
+    ),
+  }
+);
 import { createClient } from '@/lib/supabase/client';
 import { THEME_PRESETS, type ThemePreset } from '@/lib/theme-presets';
 import type {
@@ -161,24 +173,29 @@ export function StoreSettings({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store.id]);
 
+  // Debounce de 120ms para que escribir en inputs no re-renderice el árbol completo en cada tecla
   useEffect(() => {
-    onPreviewDraft?.({
-      name,
-      tagline: tagline.trim() || null,
-      location: location.trim() || null,
-      category_tag: categoryTag || null,
-      business_type: businessType,
-      slug,
-      whatsapp,
-      logo_url: logoUrl,
-      cover_url: coverUrl,
-      accent_color: accentColor,
-      layout,
-      theme,
-      bg_color: bgColor,
-      button_style: buttonStyle,
-      theme_config: themeConfig,
-    });
+    if (!onPreviewDraft) return;
+    const timer = window.setTimeout(() => {
+      onPreviewDraft({
+        name,
+        tagline: tagline.trim() || null,
+        location: location.trim() || null,
+        category_tag: categoryTag || null,
+        business_type: businessType,
+        slug,
+        whatsapp,
+        logo_url: logoUrl,
+        cover_url: coverUrl,
+        accent_color: accentColor,
+        layout,
+        theme,
+        bg_color: bgColor,
+        button_style: buttonStyle,
+        theme_config: themeConfig,
+      });
+    }, 120);
+    return () => window.clearTimeout(timer);
   }, [
     name,
     tagline,

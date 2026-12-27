@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { revalidatePath } from 'next/cache';
 import { isSuperAdminUser, requireSuperAdmin } from '@/lib/auth/admin';
 import { isStorePubliclyActive } from '@/lib/billing/entitlements';
+import { invalidateGastroMapCache } from '@/lib/cache/tags';
 import { DEMO_MAP_MARKERS } from '@/lib/demo';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createPublicClient } from '@/lib/supabase/public';
@@ -159,12 +159,7 @@ export async function POST(req: Request) {
 
     if (error) throw error;
 
-    try {
-      revalidatePath('/mapa');
-    } catch {
-      /* noop */
-    }
-
+    invalidateGastroMapCache();
     return NextResponse.json({ marker: created }, { status: 201 });
   } catch (err: unknown) {
     console.error('[Map Markers POST] Error:', err);
@@ -308,11 +303,7 @@ export async function PUT(req: Request) {
       savedMarker = inserted as GastroMapMarker;
     }
 
-    try {
-      revalidatePath('/mapa');
-    } catch {
-      /* noop */
-    }
+    invalidateGastroMapCache();
 
     return NextResponse.json({
       marker: { ...savedMarker, business_type: store.business_type ?? 'local' },
@@ -364,11 +355,7 @@ export async function DELETE(req: Request) {
         .eq('owner_managed', true);
       if (error) throw error;
 
-      try {
-        revalidatePath('/mapa');
-      } catch {
-        /* noop */
-      }
+      invalidateGastroMapCache();
       return NextResponse.json({ deleted: true });
     }
 
@@ -400,12 +387,7 @@ export async function DELETE(req: Request) {
     const { error } = await admin.from('gastro_map_markers').delete().eq('id', id);
     if (error) throw error;
 
-    try {
-      revalidatePath('/mapa');
-    } catch {
-      /* noop */
-    }
-
+    invalidateGastroMapCache();
     return NextResponse.json({ deleted: true });
   } catch (err: unknown) {
     console.error('[Map Markers DELETE] Error:', err);

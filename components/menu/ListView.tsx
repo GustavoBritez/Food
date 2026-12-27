@@ -1,7 +1,7 @@
 'use client';
 
 import Image from 'next/image';
-import { useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Search, X } from 'lucide-react';
 import { ClocheIcon } from '@/components/ClocheIcon';
 import { PwaInstallButton } from '@/components/PwaInstallButton';
@@ -22,20 +22,32 @@ export function ListView({ store, sections, actions, preview }: Props) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [activeCat, setActiveCat] = useState<string | null>(null);
 
   const idPrefix = preview ? 'pv-cat-' : 'cat-';
 
+  // Índice pre-normalizado O(1) por producto para evitar normalize('NFD') en cada tecla
+  const searchIndex = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of sections) {
+      for (const p of s.products) {
+        map.set(p.id, normalizeText(`${p.name} ${p.description ?? ''}`));
+      }
+    }
+    return map;
+  }, [sections]);
+
   const filtered = useMemo(() => {
-    const q = normalizeText(query.trim());
+    const q = normalizeText(deferredQuery.trim());
     if (!q) return sections;
     return sections
       .map((s) => ({
         ...s,
-        products: s.products.filter((p) => normalizeText(`${p.name} ${p.description ?? ''}`).includes(q)),
+        products: s.products.filter((p) => (searchIndex.get(p.id) ?? '').includes(q)),
       }))
       .filter((s) => s.products.length > 0);
-  }, [sections, query]);
+  }, [sections, deferredQuery, searchIndex]);
 
   function scrollToCategory(id: string) {
     setActiveCat(id);
@@ -181,8 +193,12 @@ export function ListView({ store, sections, actions, preview }: Props) {
               </p>
             </div>
           ) : (
-            filtered.map(({ category, products }) => (
-              <section key={category.id} id={idPrefix + category.id} className="pt-8">
+            filtered.map(({ category, products }, secIdx) => (
+              <section
+                key={category.id}
+                id={idPrefix + category.id}
+                className={cn('pt-8', secIdx > 1 && 'content-auto')}
+              >
                 <div className={cn('pb-3 mb-3 border-b', isDark ? 'border-white/10' : 'border-black/[0.06]')}>
                   <div className="flex items-center gap-2">
                     <h2 className={cn('text-[14px] font-bold uppercase tracking-wider', isDark ? 'text-white/70' : 'text-subtle')}>{category.name}</h2>

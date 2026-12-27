@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { revalidatePath } from 'next/cache';
 import { requireSuperAdmin } from '@/lib/auth/admin';
+import { invalidateGastroMapCache } from '@/lib/cache/tags';
 import { fetchEnrichedGastroEvents } from '@/lib/map/fetchEvents';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -90,12 +90,7 @@ export async function POST(req: Request) {
 
     if (error) throw error;
 
-    try {
-      revalidatePath('/mapa');
-    } catch {
-      /* noop */
-    }
-
+    invalidateGastroMapCache();
     return NextResponse.json({ event: { ...created, participants: [] } }, { status: 201 });
   } catch (err: unknown) {
     console.error('[Map Events POST] Error:', err);
@@ -151,12 +146,7 @@ export async function PATCH(req: Request) {
 
     if (error) throw error;
 
-    try {
-      revalidatePath('/mapa');
-    } catch {
-      /* noop */
-    }
-
+    invalidateGastroMapCache();
     return NextResponse.json({ event: updated });
   } catch (err: unknown) {
     console.error('[Map Events PATCH] Error:', err);
@@ -184,12 +174,7 @@ export async function DELETE(req: Request) {
     const { error } = await admin.from('gastro_events').delete().eq('id', id);
     if (error) throw error;
 
-    try {
-      revalidatePath('/mapa');
-    } catch {
-      /* noop */
-    }
-
+    invalidateGastroMapCache();
     return NextResponse.json({ deleted: true });
   } catch (err: unknown) {
     console.error('[Map Events DELETE] Error:', err);

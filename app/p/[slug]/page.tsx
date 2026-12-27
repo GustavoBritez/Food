@@ -41,7 +41,7 @@ const getMenu = cache(async (slug: string) => {
   const { data: store, error: storeError } = await supabase
     .from('stores')
     .select(
-      'id, name, slug, whatsapp, logo_url, cover_url, tagline, accent_color, layout, theme, bg_color, button_style, theme_config, subscription_status, current_period_end, parent_store_id'
+      'id, name, slug, whatsapp, logo_url, cover_url, tagline, business_type, accent_color, layout, theme, bg_color, button_style, theme_config, subscription_status, plan_type, current_period_end, parent_store_id'
     )
     .eq('slug', clean)
     .maybeSingle();
@@ -55,39 +55,22 @@ const getMenu = cache(async (slug: string) => {
 
   if (!store) return null;
 
-  // Regla Freemium: el 1er negocio (sin parent_store_id) es gratuito y siempre público.
-  // Los negocios adicionales (sucursales) requieren suscripción paga activa en su casa matriz.
-  let parentStore: Pick<PublicStore, 'id' | 'parent_store_id' | 'subscription_status' | 'current_period_end'> | null =
-    null;
-
-  if (store.parent_store_id) {
-    const { data: parentData } = await supabase
-      .from('stores')
-      .select('id, parent_store_id, subscription_status, current_period_end')
-      .eq('id', store.parent_store_id)
-      .maybeSingle();
-
-    parentStore = parentData ?? null;
-  }
-
-  const hasActiveAccess = isStorePubliclyActive(store as PublicStore, parentStore);
-
-  if (!hasActiveAccess) {
-    return {
-      store: store as PublicStore,
-      categories: [] as Category[],
-      products: [] as Product[],
-      isSubscribed: false,
-    };
-  }
-
-  // Herencia de Catálogo: si es sucursal, consulta los platos del local principal
+  // Herencia de Catálogo: conocemos storeIdToQuery de inmediato, por lo que cargamos
+  // parentStore (si es sucursal), categories y products EN PARALELO (cero cascada secuencial).
   const storeIdToQuery = store.parent_store_id || store.id;
 
   const [
+    parentResult,
     { data: categories, error: catError },
     { data: rawProducts, error: prodError },
   ] = await Promise.all([
+    store.parent_store_id
+      ? supabase
+          .from('stores')
+          .select('id, parent_store_id, subscription_status, plan_type, current_period_end')
+          .eq('id', store.parent_store_id)
+          .maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
     supabase
       .from('categories')
       .select('id, store_id, name, subtitle, order, display_mode, price_columns')
@@ -99,10 +82,27 @@ const getMenu = cache(async (slug: string) => {
         'id, store_id, category_id, name, description, price, photo_url, video_url, available, badges, badge_label, price_variants, order, excluded_store_ids'
       )
       .eq('store_id', storeIdToQuery)
-      .not('excluded_store_ids', 'cs', `{${store.id}}`) // Excluye los desactivados para este food truck o sucursal
+      .not('excluded_store_ids', 'cs', `{${store.id}}`)
       .eq('available', true)
       .order('order', { ascending: true }),
   ]);
+
+  const parentStore =
+    (parentResult.data as Pick<
+      PublicStore,
+      'id' | 'parent_store_id' | 'subscription_status' | 'plan_type' | 'current_period_end'
+    > | null) ?? null;
+
+  const hasActiveAccess = isStorePubliclyActive(store as PublicStore, parentStore);
+
+  if (!hasActiveAccess) {
+    return {
+      store: store as PublicStore,
+      categories: [] as Category[],
+      products: [] as Product[],
+      isSubscribed: false,
+    };
+  }
 
   if (catError || prodError) {
     console.error(`Error cargando menú de ${clean}:`, catError || prodError);

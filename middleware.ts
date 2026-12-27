@@ -13,15 +13,32 @@ type CookieToSet = {
 const CANONICAL_PROD_ORIGIN = 'https://www.cartaapp.com.ar';
 const LEGACY_VERCEL_HOSTS = new Set(['food-sand-alpha.vercel.app']);
 
+function isPublicStatelessApi(pathname: string, method: string, searchParams: URLSearchParams): boolean {
+  if (
+    pathname === '/api/mercadopago/webhook' ||
+    pathname === '/api/analytics/visit' ||
+    pathname.startsWith('/api/pwa-icon/')
+  ) {
+    return true;
+  }
+
+  if (method === 'GET') {
+    if (pathname === '/api/feed-posts' && searchParams.get('scope') !== 'admin') return true;
+    if (pathname === '/api/map-events' && searchParams.get('scope') !== 'admin') return true;
+    if (pathname === '/api/map-markers' && !searchParams.get('store_id')) return true;
+  }
+
+  return false;
+}
+
 /**
  * Redirige dominios viejos (food-sand-alpha.vercel.app) al dominio oficial www.cartaapp.com.ar,
- * refresca la sesión de Supabase y protege /admin.
+ * evita round-trips innecesarios de Auth cuando no existen cookies `sb-*` y protege /admin.
  */
 export async function middleware(request: NextRequest) {
   const { pathname, searchParams, search, hostname } = request.nextUrl;
 
   // 0. Redirección canónica inmediata desde food-sand-alpha.vercel.app hacia www.cartaapp.com.ar
-  // Preserva pathname y query string (incluyendo ?code=... de Magic Links de Supabase)
   if (LEGACY_VERCEL_HOSTS.has(hostname.toLowerCase())) {
     const targetOrigin = (process.env.NEXT_PUBLIC_SITE_URL || CANONICAL_PROD_ORIGIN)
       .trim()
@@ -32,20 +49,12 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(`${safeOrigin}${pathname}${search}`, 308);
   }
 
-  // Si es la portada pública "/" en el dominio oficial, salimos sin tocar Supabase Auth
-  if (pathname === '/') {
+  // 1. Salida en 0ms para portada pública y endpoints públicos sin sesión
+  if (pathname === '/' || isPublicStatelessApi(pathname, request.method, searchParams)) {
     return NextResponse.next();
   }
 
-  // 1. Endpoints públicos sin sesión de usuario (ahorra lecturas de Auth en cada visita a cartas)
-  if (
-    pathname === '/api/mercadopago/webhook' ||
-    pathname === '/api/analytics/visit'
-  ) {
-    return NextResponse.next();
-  }
-
-  // 2. Permitir el acceso libre al modo interactivo Demo del panel (/admin?demo=true o ?demo=1)
+  // 2. Acceso libre en 0ms al modo interactivo Demo del panel (/admin?demo=true o ?demo=1)
   if (
     pathname === '/admin' &&
     (searchParams.get('demo') === 'true' || searchParams.get('demo') === '1')
@@ -53,12 +62,27 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  let response = NextResponse.next({ request });
-
-  // Si no hay Supabase configurado todavía en local, dejamos pasar para ver la UI
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL) {
-    return response;
+    return NextResponse.next();
   }
+
+  // 3. Fast-path O(1): si el navegador no envía ninguna cookie `sb-*`, el visitante NO tiene sesión.
+  //    Evita instanciar @supabase/ssr y hacer un round-trip HTTPS a Supabase Auth en frío.
+  const allCookies = request.cookies.getAll();
+  const hasSupabaseCookie = allCookies.some((c) => c.name.startsWith('sb-'));
+
+  if (!hasSupabaseCookie) {
+    if (pathname.startsWith('/admin')) {
+      const url = request.nextUrl.clone();
+      url.pathname = '/login';
+      url.search = '';
+      url.searchParams.set('next', pathname);
+      return NextResponse.redirect(url);
+    }
+    return NextResponse.next();
+  }
+
+  let response = NextResponse.next({ request });
 
   const supabase = createServerClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     cookies: {

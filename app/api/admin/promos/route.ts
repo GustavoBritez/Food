@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { revalidatePath } from 'next/cache';
 import { requireSuperAdmin } from '@/lib/auth/admin';
+import { invalidateExploreCache, invalidateFeedPostsCache } from '@/lib/cache/tags';
 import { safelyRemoveUnusedStoragePaths } from '@/lib/publications/safeStorageCleanup';
 import { extractStoragePathFromUrl } from '@/lib/storage';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -181,12 +181,7 @@ export async function POST(req: Request) {
 
     if (insertErr) throw insertErr;
 
-    try {
-      revalidatePath('/menu-principal');
-    } catch {
-      /* noop */
-    }
-
+    invalidateExploreCache();
     return NextResponse.json({ promo: created }, { status: 201 });
   } catch (err: unknown) {
     console.error('Error en POST /api/admin/promos:', err);
@@ -221,18 +216,20 @@ export async function PATCH(req: Request) {
         return NextResponse.json({ error: 'Lista de orden inválida.' }, { status: 400 });
       }
 
-      await Promise.all(
-        orderedIds.map((promoId, index) =>
-          admin.from('promo_posts').update({ sort_order: index }).eq('id', promoId)
-        )
-      );
+      const { error: rpcErr } = await admin.rpc('batch_reorder_posts', {
+        p_target: 'promo_posts',
+        p_ids: orderedIds,
+      });
 
-      try {
-        revalidatePath('/menu-principal');
-      } catch {
-        /* noop */
+      if (rpcErr) {
+        await Promise.all(
+          orderedIds.map((promoId, index) =>
+            admin.from('promo_posts').update({ sort_order: index }).eq('id', promoId)
+          )
+        );
       }
 
+      invalidateExploreCache();
       return NextResponse.json({ reordered: true });
     }
 
@@ -262,11 +259,7 @@ export async function PATCH(req: Request) {
         .single();
       if (error) throw error;
 
-      try {
-        revalidatePath('/menu-principal');
-      } catch {
-        /* noop */
-      }
+      invalidateExploreCache();
       return NextResponse.json({ promo: updated });
     }
 
@@ -281,11 +274,7 @@ export async function PATCH(req: Request) {
         .single();
       if (error) throw error;
 
-      try {
-        revalidatePath('/menu-principal');
-      } catch {
-        /* noop */
-      }
+      invalidateExploreCache();
       return NextResponse.json({ promo: updated });
     }
 
@@ -300,11 +289,7 @@ export async function PATCH(req: Request) {
         .single();
       if (error) throw error;
 
-      try {
-        revalidatePath('/menu-principal');
-      } catch {
-        /* noop */
-      }
+      invalidateExploreCache();
       return NextResponse.json({ promo: updated });
     }
 
@@ -347,12 +332,7 @@ export async function PATCH(req: Request) {
 
       if (feedErr) throw feedErr;
 
-      try {
-        revalidatePath('/que-hacemos');
-      } catch {
-        /* noop */
-      }
-
+      invalidateFeedPostsCache();
       return NextResponse.json({ feedPost: createdFeed as AdminFeedPost });
     }
 
@@ -463,12 +443,7 @@ export async function PATCH(req: Request) {
       await safelyRemoveUnusedStoragePaths(admin, [oldImageUrl, existing.storage_path]);
     }
 
-    try {
-      revalidatePath('/menu-principal');
-    } catch {
-      /* noop */
-    }
-
+    invalidateExploreCache();
     return NextResponse.json({ promo: updated });
   } catch (err: unknown) {
     console.error('Error en PATCH /api/admin/promos:', err);
@@ -494,11 +469,7 @@ export async function DELETE(req: Request) {
 
     if (action === 'cleanup') {
       const cleaned = await purgeExpiredPromos(admin);
-      try {
-        revalidatePath('/menu-principal');
-      } catch {
-        /* noop */
-      }
+      invalidateExploreCache();
       return NextResponse.json({ cleaned });
     }
 
@@ -517,12 +488,7 @@ export async function DELETE(req: Request) {
       await safelyRemoveUnusedStoragePaths(admin, [existing.storage_path, existing.image_url]);
     }
 
-    try {
-      revalidatePath('/menu-principal');
-    } catch {
-      /* noop */
-    }
-
+    invalidateExploreCache();
     return NextResponse.json({ deleted: true });
   } catch (err: unknown) {
     console.error('Error en DELETE /api/admin/promos:', err);

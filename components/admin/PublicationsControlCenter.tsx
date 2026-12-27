@@ -30,7 +30,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ClocheIcon } from '@/components/ClocheIcon';
-import { AdminFeedComposer } from '@/components/feed/WhatWeDoFeed';
+import { AdminFeedComposer } from '@/components/feed/AdminFeedComposer';
 import { GhibliFoodIcon } from '@/components/map/GhibliFoodIcons';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
 import {

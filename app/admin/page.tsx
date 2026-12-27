@@ -108,38 +108,36 @@ export default async function AdminPage({ searchParams }: Props) {
   const stores = (storesData ?? []) as Store[];
   const rawMainStore = stores.find((s) => !s.parent_store_id) || stores[0] || null;
 
-  // Baja automática inmediata si el plan Mensual/Anual ya venció y no se renovó
-  const { store: syncedMainStore, expiredNotice } = await syncExpiredStoreSubscription(rawMainStore);
+  // Ejecutar sincronización de expiración y lectura de catálogo EN PARALELO (cero waterfall)
+  const [{ store: syncedMainStore, expiredNotice }, catsRes, prodsRes] = await Promise.all([
+    syncExpiredStoreSubscription(rawMainStore),
+    rawMainStore
+      ? supabase
+          .from('categories')
+          .select('*')
+          .eq('store_id', rawMainStore.id)
+          .order('order', { ascending: true })
+      : Promise.resolve({ data: null }),
+    rawMainStore
+      ? supabase
+          .from('products')
+          .select('*')
+          .eq('store_id', rawMainStore.id)
+          .order('order', { ascending: true })
+      : Promise.resolve({ data: null }),
+  ]);
+
   const mainStore = syncedMainStore;
   if (mainStore) {
     const idx = stores.findIndex((s) => s.id === mainStore.id);
     if (idx >= 0) stores[idx] = mainStore;
   }
 
-  let categories: Category[] = [];
-  let products: Product[] = [];
-
-  // 2. Si ya tiene local, cargar categorías y productos del local matriz
-  if (mainStore) {
-    const [{ data: cats }, { data: prods }] = await Promise.all([
-      supabase
-        .from('categories')
-        .select('*')
-        .eq('store_id', mainStore.id)
-        .order('order', { ascending: true }),
-      supabase
-        .from('products')
-        .select('*')
-        .eq('store_id', mainStore.id)
-        .order('order', { ascending: true }),
-    ]);
-
-    categories = (cats ?? []) as Category[];
-    products = ((prods ?? []) as Product[]).map((p) => ({
-      ...p,
-      price: Number(p.price),
-    }));
-  }
+  const categories: Category[] = (catsRes.data ?? []) as Category[];
+  const products: Product[] = ((prodsRes.data ?? []) as Product[]).map((p) => ({
+    ...p,
+    price: Number(p.price),
+  }));
 
   return (
     <AdminClientWrapper

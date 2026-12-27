@@ -780,3 +780,229 @@ drop policy if exists "map_pin_requests: cancelar pendiente del dueño" on publi
 create policy "map_pin_requests: cancelar pendiente del dueño" on public.map_pin_requests
   for delete to authenticated
   using (created_by = (select auth.uid()) and status = 'pending');
+
+-- 11. OPTIMIZACIÓN DE RENDIMIENTO: SEPARACIÓN RLS, ÍNDICES COMPUESTOS Y RPCS SQL
+drop policy if exists "categories: escritura del dueño" on public.categories;
+drop policy if exists "categories: alta del dueño" on public.categories;
+drop policy if exists "categories: edicion del dueño" on public.categories;
+drop policy if exists "categories: baja del dueño" on public.categories;
+
+create policy "categories: alta del dueño" on public.categories
+  for insert to authenticated
+  with check (public.is_store_owner_active(store_id));
+
+create policy "categories: edicion del dueño" on public.categories
+  for update to authenticated
+  using (public.is_store_owner_active(store_id))
+  with check (public.is_store_owner_active(store_id));
+
+create policy "categories: baja del dueño" on public.categories
+  for delete to authenticated
+  using (public.is_store_owner_active(store_id));
+
+drop policy if exists "products: escritura del dueño" on public.products;
+drop policy if exists "products: alta del dueño" on public.products;
+drop policy if exists "products: edicion del dueño" on public.products;
+drop policy if exists "products: baja del dueño" on public.products;
+
+create policy "products: alta del dueño" on public.products
+  for insert to authenticated
+  with check (public.is_store_owner_active(store_id));
+
+create policy "products: edicion del dueño" on public.products
+  for update to authenticated
+  using (public.is_store_owner_active(store_id))
+  with check (public.is_store_owner_active(store_id));
+
+create policy "products: baja del dueño" on public.products
+  for delete to authenticated
+  using (public.is_store_owner_active(store_id));
+
+create index if not exists products_category_store_idx
+  on public.products (category_id, store_id);
+
+create index if not exists products_store_available_order_idx
+  on public.products (store_id, "order")
+  where available = true;
+
+create index if not exists store_visits_dedup_idx
+  on public.store_visits (store_id, visitor_hash, visited_at desc);
+
+create or replace function public.record_store_visit(
+  p_store_id uuid,
+  p_timezone text,
+  p_local_date date,
+  p_local_hour smallint,
+  p_visitor_hash text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if exists (
+    select 1
+    from public.store_visits
+    where store_id = p_store_id
+      and visitor_hash = p_visitor_hash
+      and visited_at >= (now() - interval '20 minutes')
+  ) then
+    return false;
+  end if;
+
+  insert into public.store_visits (
+    store_id, visited_at, timezone, local_date, local_hour, visitor_hash
+  ) values (
+    p_store_id, now(), p_timezone, p_local_date, p_local_hour, p_visitor_hash
+  );
+
+  return true;
+end;
+$$;
+
+revoke all on function public.record_store_visit(uuid, text, date, smallint, text) from public, anon, authenticated;
+grant execute on function public.record_store_visit(uuid, text, date, smallint, text) to service_role;
+
+create or replace function public.batch_reorder_posts(
+  p_target text,
+  p_ids uuid[]
+)
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_updated int := 0;
+begin
+  if p_ids is null or cardinality(p_ids) = 0 then
+    return 0;
+  end if;
+
+  if p_target = 'admin_feed_posts' then
+    with ord as (
+      select id, (idx - 1)::int as next_order
+      from unnest(p_ids) with ordinality as u(id, idx)
+    ),
+    upd as (
+      update public.admin_feed_posts p
+         set sort_order = ord.next_order,
+             updated_at = now()
+        from ord
+       where p.id = ord.id
+      returning p.id
+    )
+    select count(*) into v_updated from upd;
+  elsif p_target = 'promo_posts' then
+    with ord as (
+      select id, (idx - 1)::int as next_order
+      from unnest(p_ids) with ordinality as u(id, idx)
+    ),
+    upd as (
+      update public.promo_posts p
+         set sort_order = ord.next_order
+        from ord
+       where p.id = ord.id
+      returning p.id
+    )
+    select count(*) into v_updated from upd;
+  else
+    raise exception 'Tabla destino inválida para reordenamiento: %', p_target;
+  end if;
+
+  return v_updated;
+end;
+$$;
+
+revoke all on function public.batch_reorder_posts(text, uuid[]) from public, anon, authenticated;
+grant execute on function public.batch_reorder_posts(text, uuid[]) to service_role;
+
+create or replace function public.get_admin_traffic_summary(p_since timestamptz)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  with filtered as (
+    select store_id,
+           local_date::text as day_key,
+           local_hour,
+           coalesce(nullif(timezone, ''), 'America/Argentina/Buenos_Aires') as tz_key,
+           visitor_hash
+    from public.store_visits
+    where visited_at >= p_since
+  ),
+  store_totals as (
+    select store_id,
+           count(*)::int as total_visits,
+           count(distinct visitor_hash)::int as unique_visitors
+    from filtered
+    group by store_id
+  ),
+  store_days as (
+    select store_id, jsonb_object_agg(day_key, cnt) as by_day
+    from (select store_id, day_key, count(*)::int as cnt from filtered group by store_id, day_key) d
+    group by store_id
+  ),
+  store_hours as (
+    select store_id, jsonb_object_agg(local_hour::text, cnt) as by_hour
+    from (select store_id, local_hour, count(*)::int as cnt from filtered where local_hour between 0 and 23 group by store_id, local_hour) h
+    group by store_id
+  ),
+  store_tz as (
+    select store_id, jsonb_object_agg(tz_key, cnt) as by_tz
+    from (select store_id, tz_key, count(*)::int as cnt from filtered group by store_id, tz_key) t
+    group by store_id
+  ),
+  per_store as (
+    select coalesce(
+      jsonb_object_agg(
+        st.store_id::text,
+        jsonb_build_object(
+          'totalVisits', st.total_visits,
+          'uniqueVisitors', st.unique_visitors,
+          'byDay', coalesce(sd.by_day, '{}'::jsonb),
+          'byHour', coalesce(sh.by_hour, '{}'::jsonb),
+          'byTimezone', coalesce(stz.by_tz, '{}'::jsonb)
+        )
+      ),
+      '{}'::jsonb
+    ) as stores_map
+    from store_totals st
+    left join store_days sd using (store_id)
+    left join store_hours sh using (store_id)
+    left join store_tz stz using (store_id)
+  ),
+  g_totals as (
+    select count(*)::int as total_visits,
+           count(distinct visitor_hash)::int as unique_visitors
+    from filtered
+  ),
+  g_days as (
+    select coalesce(jsonb_object_agg(day_key, cnt), '{}'::jsonb) as by_day
+    from (select day_key, count(*)::int as cnt from filtered group by day_key) d
+  ),
+  g_hours as (
+    select coalesce(jsonb_object_agg(local_hour::text, cnt), '{}'::jsonb) as by_hour
+    from (select local_hour, count(*)::int as cnt from filtered where local_hour between 0 and 23 group by local_hour) h
+  ),
+  g_tz as (
+    select coalesce(jsonb_object_agg(tz_key, cnt), '{}'::jsonb) as by_tz
+    from (select tz_key, count(*)::int as cnt from filtered group by tz_key) t
+  )
+  select jsonb_build_object(
+    'global', jsonb_build_object(
+      'totalVisits', (select total_visits from g_totals),
+      'uniqueVisitors', (select unique_visitors from g_totals),
+      'byDay', (select by_day from g_days),
+      'byHour', (select by_hour from g_hours),
+      'byTimezone', (select by_tz from g_tz)
+    ),
+    'byStore', (select stores_map from per_store)
+  );
+$$;
+
+revoke all on function public.get_admin_traffic_summary(timestamptz) from public, anon, authenticated;
+grant execute on function public.get_admin_traffic_summary(timestamptz) to service_role;

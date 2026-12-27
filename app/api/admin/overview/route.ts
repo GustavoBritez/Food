@@ -7,15 +7,6 @@ import type { Store } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
-type VisitRow = {
-  store_id: string;
-  visited_at: string;
-  timezone: string;
-  local_date: string;
-  local_hour: number;
-  visitor_hash: string;
-};
-
 export type StoreTrafficMetrics = {
   totalVisits: number;
   uniqueVisitors: number;
@@ -50,6 +41,19 @@ export type ManagedAccountGroup = {
   businesses: ManagedBusinessItem[];
 };
 
+type SqlSummaryBlock = {
+  totalVisits?: number;
+  uniqueVisitors?: number;
+  byDay?: Record<string, number>;
+  byHour?: Record<string, number>;
+  byTimezone?: Record<string, number>;
+};
+
+type SqlTrafficSummaryResponse = {
+  global?: SqlSummaryBlock;
+  byStore?: Record<string, SqlSummaryBlock>;
+};
+
 function createEmptyMetrics(): StoreTrafficMetrics {
   return {
     totalVisits: 0,
@@ -58,6 +62,35 @@ function createEmptyMetrics(): StoreTrafficMetrics {
     byHour: Array.from({ length: 24 }, () => 0),
     byTimezone: {},
   };
+}
+
+function hydrateMetrics(raw?: SqlSummaryBlock | null): StoreTrafficMetrics {
+  const base = createEmptyMetrics();
+  if (!raw) return base;
+
+  base.totalVisits = Number(raw.totalVisits) || 0;
+  base.uniqueVisitors = Number(raw.uniqueVisitors) || 0;
+
+  if (raw.byDay && typeof raw.byDay === 'object') {
+    for (const [k, v] of Object.entries(raw.byDay)) {
+      base.byDay[String(k).slice(0, 10)] = Number(v) || 0;
+    }
+  }
+  if (raw.byHour && typeof raw.byHour === 'object') {
+    for (const [k, v] of Object.entries(raw.byHour)) {
+      const hr = Number(k);
+      if (Number.isInteger(hr) && hr >= 0 && hr <= 23) {
+        base.byHour[hr] = Number(v) || 0;
+      }
+    }
+  }
+  if (raw.byTimezone && typeof raw.byTimezone === 'object') {
+    for (const [k, v] of Object.entries(raw.byTimezone)) {
+      base.byTimezone[k] = Number(v) || 0;
+    }
+  }
+
+  return base;
 }
 
 export async function GET(req: Request) {
@@ -74,10 +107,9 @@ export async function GET(req: Request) {
 
     const admin = createAdminClient();
 
-    // Dar de baja automáticamente planes pagos vencidos antes de listar cuentas
-    await bulkExpireOverdueSubscriptions(admin);
-
-    const [usersRes, storesRes, visitsRes] = await Promise.all([
+    // Ejecutar expiración, listado de usuarios, listado de negocios y agregación SQL EN PARALELO (sin waterfall)
+    const [, usersRes, storesRes, trafficRpcRes] = await Promise.all([
+      bulkExpireOverdueSubscriptions(admin),
       admin.auth.admin.listUsers({ page: 1, perPage: 1000 }).catch(() => ({ data: { users: [] } })),
       admin
         .from('stores')
@@ -85,60 +117,16 @@ export async function GET(req: Request) {
           'id, name, slug, whatsapp, location, created_by, parent_store_id, created_at, subscription_status, plan_type, current_period_end, extra_branches_purchased'
         )
         .order('created_at', { ascending: true }),
-      admin
-        .from('store_visits')
-        .select('store_id, visited_at, timezone, local_date, local_hour, visitor_hash')
-        .gte('visited_at', sinceIso)
-        .order('visited_at', { ascending: false })
-        .limit(25_000),
+      admin.rpc('get_admin_traffic_summary', { p_since: sinceIso }),
     ]);
 
     const authUsers = usersRes?.data?.users ?? [];
     const stores = ((storesRes.data ?? []) as unknown) as Store[];
-    const visits = (visitsRes.error ? [] : (visitsRes.data ?? [])) as VisitRow[];
 
-    // 1. Indexar métricas individuales por cada X negocio (store_id)
-    const metricsByStore = new Map<string, StoreTrafficMetrics>();
-    const uniqueSetsByStore = new Map<string, Set<string>>();
+    const summary = (trafficRpcRes.error ? null : trafficRpcRes.data) as SqlTrafficSummaryResponse | null;
+    const globalMetrics = hydrateMetrics(summary?.global);
+    const byStoreRaw = summary?.byStore ?? {};
 
-    const globalMetrics = createEmptyMetrics();
-    const globalUniqueSet = new Set<string>();
-
-    for (const v of visits) {
-      if (!metricsByStore.has(v.store_id)) {
-        metricsByStore.set(v.store_id, createEmptyMetrics());
-        uniqueSetsByStore.set(v.store_id, new Set());
-      }
-      const m = metricsByStore.get(v.store_id)!;
-      const uSet = uniqueSetsByStore.get(v.store_id)!;
-
-      m.totalVisits += 1;
-      uSet.add(v.visitor_hash);
-      const dayKey = String(v.local_date).slice(0, 10);
-      m.byDay[dayKey] = (m.byDay[dayKey] || 0) + 1;
-
-      const hr = Number(v.local_hour);
-      if (Number.isInteger(hr) && hr >= 0 && hr <= 23) {
-        m.byHour[hr] += 1;
-        globalMetrics.byHour[hr] += 1;
-      }
-
-      const tz = v.timezone || 'America/Argentina/Buenos_Aires';
-      m.byTimezone[tz] = (m.byTimezone[tz] || 0) + 1;
-
-      globalMetrics.totalVisits += 1;
-      globalUniqueSet.add(v.visitor_hash);
-      globalMetrics.byDay[dayKey] = (globalMetrics.byDay[dayKey] || 0) + 1;
-      globalMetrics.byTimezone[tz] = (globalMetrics.byTimezone[tz] || 0) + 1;
-    }
-
-    uniqueSetsByStore.forEach((set, storeId) => {
-      const m = metricsByStore.get(storeId);
-      if (m) m.uniqueVisitors = set.size;
-    });
-    globalMetrics.uniqueVisitors = globalUniqueSet.size;
-
-    // 2. Agrupar por cuenta creada (incluyendo cuentas registradas sin negocio creado aún)
     const userMap = new Map(
       authUsers.map((u) => [
         u.id,
@@ -160,7 +148,6 @@ export async function GET(req: Request) {
       storesByOwner.set(ownerKey, list);
     }
 
-    // Asegurar que usuarios registrados que aún no completaron onboarding también figuren en "Cuentas creadas"
     for (const u of authUsers) {
       if (!storesByOwner.has(u.id)) {
         storesByOwner.set(u.id, []);
@@ -168,15 +155,16 @@ export async function GET(req: Request) {
     }
 
     const accounts: ManagedAccountGroup[] = [];
+    const nowMs = Date.now();
 
     storesByOwner.forEach((ownerStores, ownerId) => {
       const userInfo = userMap.get(ownerId);
       const mainStore = ownerStores.find((s) => !s.parent_store_id) || ownerStores[0] || null;
-      const effectiveTier = getEffectivePlanTier(mainStore);
+      const effectiveTier = getEffectivePlanTier(mainStore, nowMs);
 
       const businesses: ManagedBusinessItem[] = ownerStores.map((s) => {
         const parent = s.parent_store_id ? storeById.get(s.parent_store_id) ?? null : null;
-        const traffic = metricsByStore.get(s.id) ?? createEmptyMetrics();
+        const traffic = hydrateMetrics(byStoreRaw[s.id]);
         return {
           id: s.id,
           name: s.name,
@@ -185,7 +173,7 @@ export async function GET(req: Request) {
           location: s.location ?? null,
           isBranch: Boolean(s.parent_store_id),
           parentStoreId: s.parent_store_id ?? null,
-          isPublicActive: isStorePubliclyActive(s, parent),
+          isPublicActive: isStorePubliclyActive(s, parent, nowMs),
           createdAt: s.created_at ?? null,
           traffic,
         };

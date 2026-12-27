@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
+import { invalidateExploreCache } from '@/lib/cache/tags';
 import { createClient } from '@/lib/supabase/server';
 import { SLUG_REGEX } from '@/lib/utils';
 
@@ -39,5 +40,6 @@ export async function POST(request: Request) {
     revalidatePath(`/p/${slug}/pdf`);
     revalidatePath(`/p/${slug}/manifest.webmanifest`);
   });
+  invalidateExploreCache();
   return NextResponse.json({ revalidated: Array.from(slugsToRevalidate) });
 }

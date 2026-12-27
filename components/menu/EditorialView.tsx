@@ -1,7 +1,7 @@
 'use client';
 
 import Image from 'next/image';
-import { useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import {
   ChevronRight,
   Flame,
@@ -74,6 +74,7 @@ export function EditorialView({ store, sections, actions, preview }: Props) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [activeCat, setActiveCat] = useState<string | null>(null);
   const [variantModalProduct, setVariantModalProduct] = useState<Product | null>(null);
 
@@ -87,18 +88,29 @@ export function EditorialView({ store, sections, actions, preview }: Props) {
   const isDark = store.theme === 'dark';
   const idPrefix = preview ? 'pv-cat-' : 'cat-';
 
+  const searchIndex = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of sections) {
+      for (const p of s.products) {
+        map.set(
+          p.id,
+          normalizeText(`${p.name} ${p.description ?? ''} ${(p.badges ?? []).join(' ')}`)
+        );
+      }
+    }
+    return map;
+  }, [sections]);
+
   const filtered = useMemo(() => {
-    const q = normalizeText(query.trim());
+    const q = normalizeText(deferredQuery.trim());
     if (!q) return sections;
     return sections
       .map((s) => ({
         ...s,
-        products: s.products.filter((p) =>
-          normalizeText(`${p.name} ${p.description ?? ''} ${(p.badges ?? []).join(' ')}`).includes(q)
-        ),
+        products: s.products.filter((p) => (searchIndex.get(p.id) ?? '').includes(q)),
       }))
       .filter((s) => s.products.length > 0);
-  }, [sections, query]);
+  }, [sections, deferredQuery, searchIndex]);
 
   function scrollToCategory(id: string) {
     setActiveCat(id);

@@ -1,16 +1,22 @@
 'use client';
 
-import { useCallback, useMemo, useState, type CSSProperties } from 'react';
+import dynamic from 'next/dynamic';
+import { useCallback, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { HandPlatter, Minus, Plus, Trash2 } from 'lucide-react';
 import { Sheet } from '@/components/ui/Sheet';
 import { MenuVisitTracker } from '@/components/analytics/MenuVisitTracker';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
-import { DishFiltersSheet } from './DishFiltersSheet';
-import { FeedView } from './FeedView';
-import { ListView } from './ListView';
-import { EditorialView } from './EditorialView';
 import { MainMenuFloatingButton } from './MainMenuFloatingButton';
 import { useCart } from './useCart';
+
+// Code-splitting por estrategia de carta: cada comensal descarga únicamente el motor visual del local visitado
+const FeedView = dynamic(() => import('./FeedView').then((m) => m.FeedView));
+const ListView = dynamic(() => import('./ListView').then((m) => m.ListView));
+const EditorialView = dynamic(() => import('./EditorialView').then((m) => m.EditorialView));
+const DishFiltersSheet = dynamic(
+  () => import('./DishFiltersSheet').then((m) => m.DishFiltersSheet),
+  { ssr: false }
+);
 import {
   applyDishFiltersToSections,
   countActiveDishFilters,
@@ -71,6 +77,9 @@ function openExternal(url: string) {
 
 export function PublicMenu({ store, categories, products, preview = false }: Props) {
   const { items, add, clear } = useCart(preview ? null : `cartaapp:cart:${store.slug}`);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+
   const [waiterOpen, setWaiterOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [dishFilters, setDishFilters] = useState<DishFilterState>(INITIAL_DISH_FILTERS);
@@ -147,17 +156,27 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
     openExternal(whatsappUrl(store.whatsapp, buildOrderMessage(store.name, lines)));
   }
 
-  const actions: MenuActions = {
-    qtyOf: (id, variantLabel) => {
+  const qtyOf = useCallback(
+    (id: string, variantLabel?: string) => {
       if (variantLabel) return items[`${id}__var__${variantLabel}`] ?? 0;
       return items[id] ?? 0;
     },
-    orderAtTable,
-    orderOneByWhatsApp,
-    openCart: () => setCartOpen(true),
-    count,
-    total,
-  };
+    [items]
+  );
+
+  const openCart = useCallback(() => setCartOpen(true), []);
+
+  const actions = useMemo<MenuActions>(
+    () => ({
+      qtyOf,
+      orderAtTable,
+      orderOneByWhatsApp,
+      openCart,
+      count,
+      total,
+    }),
+    [qtyOf, orderAtTable, orderOneByWhatsApp, openCart, count, total]
+  );
 
   const cssVars = {
     '--accent': accent,
@@ -216,7 +235,7 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
           onOpenFilters={() => setFiltersOpen(true)}
         />
 
-        {!preview && (
+        {!preview && (filtersOpen || activeFiltersCount > 0) && (
           <DishFiltersSheet
             open={filtersOpen}
             onClose={() => setFiltersOpen(false)}

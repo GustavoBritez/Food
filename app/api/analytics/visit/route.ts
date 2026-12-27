@@ -79,36 +79,47 @@ export async function POST(req: Request) {
 
     const admin = createAdminClient();
 
-    // Evitar inflar métricas por recargas seguidas dentro de 20 minutos del mismo visitante en el mismo negocio
-    const twentyMinAgo = new Date(now.getTime() - 20 * 60 * 1000).toISOString();
-    const { data: recent } = await admin
-      .from('store_visits')
-      .select('id')
-      .eq('store_id', storeId)
-      .eq('visitor_hash', visitorHash)
-      .gte('visited_at', twentyMinAgo)
-      .limit(1)
-      .maybeSingle();
-
-    if (recent) {
-      return NextResponse.json({ tracked: false, deduplicated: true }, { status: 200 });
-    }
-
-    const { error } = await admin.from('store_visits').insert({
-      store_id: storeId,
-      visited_at: now.toISOString(),
-      timezone,
-      local_date: localDate,
-      local_hour: localHour,
-      visitor_hash: visitorHash,
+    // Registro atómico en 1 solo round-trip SQL (deduplicación 20 min indexada)
+    const { data: tracked, error: rpcError } = await admin.rpc('record_store_visit', {
+      p_store_id: storeId,
+      p_timezone: timezone,
+      p_local_date: localDate,
+      p_local_hour: localHour,
+      p_visitor_hash: visitorHash,
     });
 
-    if (error) {
-      // Si la tabla aún no fue migrada en Supabase, no interrumpir la experiencia del comensal
-      return NextResponse.json({ tracked: false }, { status: 200 });
+    if (rpcError) {
+      // Fallback compatible si la RPC aún no estuviera instalada en algún entorno local
+      const twentyMinAgo = new Date(now.getTime() - 20 * 60 * 1000).toISOString();
+      const { data: recent } = await admin
+        .from('store_visits')
+        .select('id')
+        .eq('store_id', storeId)
+        .eq('visitor_hash', visitorHash)
+        .gte('visited_at', twentyMinAgo)
+        .limit(1)
+        .maybeSingle();
+
+      if (recent) {
+        return NextResponse.json({ tracked: false, deduplicated: true }, { status: 200 });
+      }
+
+      const { error } = await admin.from('store_visits').insert({
+        store_id: storeId,
+        visited_at: now.toISOString(),
+        timezone,
+        local_date: localDate,
+        local_hour: localHour,
+        visitor_hash: visitorHash,
+      });
+
+      return NextResponse.json({ tracked: !error }, { status: 200 });
     }
 
-    return NextResponse.json({ tracked: true }, { status: 200 });
+    return NextResponse.json(
+      { tracked: Boolean(tracked), deduplicated: tracked === false },
+      { status: 200 }
+    );
   } catch {
     return NextResponse.json({ tracked: false }, { status: 200 });
   }

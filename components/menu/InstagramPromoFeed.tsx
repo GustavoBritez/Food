@@ -2,7 +2,7 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -56,6 +56,7 @@ function getDaysRemaining(expiresAt: string) {
 
 export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [selectedLocation, setSelectedLocation] = useState<string>('all');
   const [selectedRubro, setSelectedRubro] = useState<string>('all');
   const [onlyPromos, setOnlyPromos] = useState(false);
@@ -136,9 +137,24 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
     return availableLocations.filter((loc) => normalizeText(loc).includes(q));
   }, [availableLocations, locationSearch]);
 
+  // Índice pre-normalizado por local (evita ejecutar normalizeText en cada tecla del buscador)
+  const storeSearchIndex = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of stores) {
+      const productsText = s.featured_products.map((p) => p.name).join(' ');
+      map.set(
+        s.id,
+        normalizeText(
+          `${s.name} ${s.tagline ?? ''} ${s.location ?? ''} ${s.category_tag ?? ''} ${productsText}`
+        )
+      );
+    }
+    return map;
+  }, [stores]);
+
   // Filtrado de bares y food trucks por ubicación, rubro, búsqueda y pills
   const filteredStores = useMemo(() => {
-    const q = normalizeText(query.trim());
+    const q = normalizeText(deferredQuery.trim());
 
     const list = stores.filter((s) => {
       if (selectedLocation !== 'all') {
@@ -173,10 +189,7 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
 
       if (!q) return true;
 
-      const productsText = s.featured_products.map((p) => p.name).join(' ');
-      return normalizeText(
-        `${s.name} ${s.tagline ?? ''} ${s.location ?? ''} ${s.category_tag ?? ''} ${productsText}`
-      ).includes(q);
+      return (storeSearchIndex.get(s.id) ?? '').includes(q);
     });
 
     if (sortBy === 'az') {
@@ -185,7 +198,7 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
 
     // Por defecto respeta el orden aleatorio anti-spam generado en cada visita
     return list;
-  }, [stores, query, selectedLocation, selectedRubro, onlyPromos, onlyFoodTrucks, onlyFavorites, likedStoreIds, sortBy]);
+  }, [stores, deferredQuery, storeSearchIndex, selectedLocation, selectedRubro, onlyPromos, onlyFoodTrucks, onlyFavorites, likedStoreIds, sortBy]);
 
   // Promociones filtradas también por ubicación si el usuario eligió una zona específica
   const filteredPromos = useMemo(() => {
@@ -613,7 +626,10 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
               return (
                 <article
                   key={store.id}
-                  className="overflow-hidden rounded-[28px] border border-white/[0.09] bg-neutral-900/85 shadow-xl transition hover:border-white/20"
+                  className={cn(
+                    'overflow-hidden rounded-[28px] border border-white/[0.09] bg-neutral-900/85 shadow-xl transition hover:border-white/20',
+                    idx > 2 && 'content-auto'
+                  )}
                 >
                   {/* 1. Imagen de Portada Grande */}
                   <Link href={`/p/${store.slug}`} className="relative block aspect-[16/9] w-full bg-neutral-800">

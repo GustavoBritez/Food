@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { revalidatePath } from 'next/cache';
 import { isSuperAdminUser, requireSuperAdmin } from '@/lib/auth/admin';
 import { isStorePubliclyActive } from '@/lib/billing/entitlements';
+import { invalidateGastroMapCache } from '@/lib/cache/tags';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import type { Store } from '@/lib/types';
@@ -114,11 +114,7 @@ export async function POST(req: Request) {
         .eq('owner_managed', true);
     }
 
-    try {
-      revalidatePath('/mapa');
-    } catch {
-      /* noop */
-    }
+    invalidateGastroMapCache();
 
     return NextResponse.json(
       {
@@ -191,12 +187,7 @@ export async function DELETE(req: Request) {
 
     if (error) throw error;
 
-    try {
-      revalidatePath('/mapa');
-    } catch {
-      /* noop */
-    }
-
+    invalidateGastroMapCache();
     return NextResponse.json({ removed: true });
   } catch (err: unknown) {
     console.error('[Map Event Participants DELETE] Error:', err);

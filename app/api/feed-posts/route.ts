@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { revalidatePath } from 'next/cache';
 import { requireSuperAdmin } from '@/lib/auth/admin';
+import { invalidateExploreCache, invalidateFeedPostsCache } from '@/lib/cache/tags';
 import { DEMO_ADMIN_FEED_POSTS } from '@/lib/demo';
 import { safelyRemoveUnusedStoragePaths } from '@/lib/publications/safeStorageCleanup';
 import { extractStoragePathFromUrl } from '@/lib/storage';
@@ -228,11 +228,7 @@ export async function POST(req: Request) {
 
     if (error) throw error;
 
-    try {
-      revalidatePath('/que-hacemos');
-    } catch {
-      /* noop */
-    }
+    invalidateFeedPostsCache();
 
     return NextResponse.json({ post: created }, { status: 201 });
   } catch (err: unknown) {
@@ -259,7 +255,7 @@ export async function PATCH(req: Request) {
     const action = String(body.action || 'edit').trim();
     const admin = createAdminClient();
 
-    // Reordenamiento por lote para rotar publicaciones instantáneamente
+    // Reordenamiento por lote en 1 solo round-trip SQL
     if (action === 'reorder') {
       const orderedIds: string[] = Array.isArray(body.ordered_ids)
         ? body.ordered_ids.filter((x: unknown): x is string => typeof x === 'string' && UUID_REGEX.test(x))
@@ -269,21 +265,23 @@ export async function PATCH(req: Request) {
         return NextResponse.json({ error: 'Lista de orden inválida.' }, { status: 400 });
       }
 
-      await Promise.all(
-        orderedIds.map((postId, index) =>
-          admin
-            .from('admin_feed_posts')
-            .update({ sort_order: index, updated_at: new Date().toISOString() })
-            .eq('id', postId)
-        )
-      );
+      const { error: rpcErr } = await admin.rpc('batch_reorder_posts', {
+        p_target: 'admin_feed_posts',
+        p_ids: orderedIds,
+      });
 
-      try {
-        revalidatePath('/que-hacemos');
-      } catch {
-        /* noop */
+      if (rpcErr) {
+        await Promise.all(
+          orderedIds.map((postId, index) =>
+            admin
+              .from('admin_feed_posts')
+              .update({ sort_order: index, updated_at: new Date().toISOString() })
+              .eq('id', postId)
+          )
+        );
       }
 
+      invalidateFeedPostsCache();
       return NextResponse.json({ reordered: true });
     }
 
@@ -313,11 +311,7 @@ export async function PATCH(req: Request) {
         .single();
       if (error) throw error;
 
-      try {
-        revalidatePath('/que-hacemos');
-      } catch {
-        /* noop */
-      }
+      invalidateFeedPostsCache();
       return NextResponse.json({ post: updated });
     }
 
@@ -332,11 +326,7 @@ export async function PATCH(req: Request) {
         .single();
       if (error) throw error;
 
-      try {
-        revalidatePath('/que-hacemos');
-      } catch {
-        /* noop */
-      }
+      invalidateFeedPostsCache();
       return NextResponse.json({ post: updated });
     }
 
@@ -404,12 +394,7 @@ export async function PATCH(req: Request) {
 
       if (promoErr) throw promoErr;
 
-      try {
-        revalidatePath('/menu-principal');
-      } catch {
-        /* noop */
-      }
-
+      invalidateExploreCache();
       return NextResponse.json({ promo: createdPromo as PromoPost });
     }
 
@@ -535,12 +520,7 @@ export async function PATCH(req: Request) {
       await safelyRemoveUnusedStoragePaths(admin, removedUrls);
     }
 
-    try {
-      revalidatePath('/que-hacemos');
-    } catch {
-      /* noop */
-    }
-
+    invalidateFeedPostsCache();
     return NextResponse.json({ post: updated });
   } catch (err: unknown) {
     console.error('[Feed Posts PATCH] Error:', err);
@@ -580,12 +560,7 @@ export async function DELETE(req: Request) {
       await safelyRemoveUnusedStoragePaths(admin, candidates);
     }
 
-    try {
-      revalidatePath('/que-hacemos');
-    } catch {
-      /* noop */
-    }
-
+    invalidateFeedPostsCache();
     return NextResponse.json({ deleted: true });
   } catch (err: unknown) {
     console.error('[Feed Posts DELETE] Error:', err);

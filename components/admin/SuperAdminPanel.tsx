@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -24,12 +25,25 @@ import type {
   StoreTrafficMetrics,
 } from '@/app/api/admin/overview/route';
 import { GhibliFoodIcon } from '@/components/map/GhibliFoodIcons';
-import { PublicationsControlCenter } from '@/components/admin/PublicationsControlCenter';
 import {
   DEMO_GASTRO_EVENTS,
   DEMO_MAP_MARKERS,
   DEMO_PUBLICATION_REQUESTS,
 } from '@/lib/demo';
+
+const PublicationsControlCenter = dynamic(
+  () =>
+    import('@/components/admin/PublicationsControlCenter').then(
+      (m) => m.PublicationsControlCenter
+    ),
+  {
+    loading: () => (
+      <div className="card flex items-center justify-center py-12 text-muted">
+        <Loader2 className="h-5 w-5 animate-spin" />
+      </div>
+    ),
+  }
+);
 import type { GastroEvent, GastroMapMarker, Store } from '@/lib/types';
 import { cn } from '@/lib/utils';
 

@@ -72,4 +72,9 @@ body {
   .pb-safe {
     padding-bottom: max(16px, env(safe-area-inset-bottom));
   }
+  /* Omite layout y paint de secciones fuera del viewport en menús y directorios largos */
+  .content-auto {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 320px;
+  }
 }

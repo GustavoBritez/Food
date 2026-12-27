@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { revalidatePath } from 'next/cache';
 import { isSuperAdminUser, requireSuperAdmin } from '@/lib/auth/admin';
 import { isStorePubliclyActive } from '@/lib/billing/entitlements';
+import { invalidateGastroMapCache } from '@/lib/cache/tags';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import type {
@@ -495,11 +495,7 @@ export async function PATCH(req: Request) {
 
     if (appErr) throw appErr;
 
-    try {
-      revalidatePath('/mapa');
-    } catch {
-      /* noop */
-    }
+    invalidateGastroMapCache();
 
     const [enriched] = await enrichRequests(admin, [approved as MapPinRequest]);
     return NextResponse.json({ request: enriched });

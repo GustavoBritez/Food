@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { revalidatePath } from 'next/cache';
 import { isSuperAdminUser, requireSuperAdmin } from '@/lib/auth/admin';
+import { invalidateExploreCache, invalidateFeedPostsCache } from '@/lib/cache/tags';
 import { safelyRemoveUnusedStoragePaths } from '@/lib/publications/safeStorageCleanup';
 import { extractStoragePathFromUrl } from '@/lib/storage';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -523,12 +523,8 @@ export async function PATCH(req: Request) {
 
     if (updErr) throw updErr;
 
-    try {
-      revalidatePath('/menu-principal');
-      revalidatePath('/que-hacemos');
-    } catch {
-      /* noop */
-    }
+    if (createdPromo) invalidateExploreCache();
+    if (createdFeedPost) invalidateFeedPostsCache();
 
     return NextResponse.json({
       request: {

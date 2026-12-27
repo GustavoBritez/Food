@@ -1,6 +1,7 @@
 'use client';
 
 import Image from 'next/image';
+import { memo } from 'react';
 import { HandPlatter } from 'lucide-react';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
 import type { ButtonStyle, Product } from '@/lib/types';
@@ -15,7 +16,15 @@ type Props = {
   isDark?: boolean;
 };
 
-export function ProductCard({
+const BADGE_LABELS: Record<string, string> = {
+  vegano: '🌱 Vegano',
+  vegetariano: '🥬 Vegetariano',
+  sin_tacc: '🌾 Sin TACC',
+  picante: '🌶️ Picante',
+  destacado: '⭐ Destacado',
+};
+
+export const ProductCard = memo(function ProductCard({
   product,
   qty,
   onOrderAtTable,
@@ -25,7 +34,6 @@ export function ProductCard({
 }: Props) {
   return (
     <article className="flex h-full flex-col justify-between">
-      {/* Contenido principal: texto a la izquierda, foto a la derecha */}
       <div className="flex items-start justify-between gap-3 min-w-0">
         <div className="min-w-0 flex-1">
           {product.badge_label && (
@@ -33,35 +41,36 @@ export function ProductCard({
               {product.badge_label}
             </span>
           )}
-          <h3 className={cn('text-[16px] font-semibold leading-snug tracking-tight break-words', isDark ? 'text-white' : 'text-ink')}>
+          <h3
+            className={cn(
+              'text-[16px] font-semibold leading-snug tracking-tight break-words',
+              isDark ? 'text-white' : 'text-ink'
+            )}
+          >
             {product.name}
           </h3>
           {product.badges && product.badges.length > 0 && (
             <div className="mt-1 flex flex-wrap gap-1">
-              {product.badges.map((b) => {
-                const labels: Record<string, string> = {
-                  vegano: '🌱 Vegano',
-                  vegetariano: '🥬 Vegetariano',
-                  sin_tacc: '🌾 Sin TACC',
-                  picante: '🌶️ Picante',
-                  destacado: '⭐ Destacado',
-                };
-                return (
-                  <span
-                    key={b}
-                    className={cn(
-                      'inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium',
-                      isDark ? 'bg-white/10 text-white/80' : 'bg-black/5 text-neutral-700'
-                    )}
-                  >
-                    {labels[b] || b}
-                  </span>
-                );
-              })}
+              {product.badges.map((b) => (
+                <span
+                  key={b}
+                  className={cn(
+                    'inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium',
+                    isDark ? 'bg-white/10 text-white/80' : 'bg-black/5 text-neutral-700'
+                  )}
+                >
+                  {BADGE_LABELS[b] || b}
+                </span>
+              ))}
             </div>
           )}
           {product.description && (
-            <p className={cn('mt-1 line-clamp-2 text-[13px] leading-relaxed break-words', isDark ? 'text-white/70' : 'text-muted')}>
+            <p
+              className={cn(
+                'mt-1 line-clamp-2 text-[13px] leading-relaxed break-words',
+                isDark ? 'text-white/70' : 'text-muted'
+              )}
+            >
               {product.description}
             </p>
           )}
@@ -85,17 +94,24 @@ export function ProductCard({
               ))}
             </div>
           ) : (
-            <p className={cn('mt-2 text-[15px] font-bold tabular-nums', isDark ? 'text-white' : 'text-ink')}>
+            <p
+              className={cn(
+                'mt-2 text-[15px] font-bold tabular-nums',
+                isDark ? 'text-white' : 'text-ink'
+              )}
+            >
               {formatPrice(product.price)}
             </p>
           )}
         </div>
 
         {product.photo_url && (
-          <div className={cn(
-            'relative h-20 w-20 sm:h-24 sm:w-24 shrink-0 overflow-hidden rounded-2xl shadow-xs',
-            isDark ? 'bg-neutral-800 border border-white/10' : 'bg-canvas border border-black/5'
-          )}>
+          <div
+            className={cn(
+              'relative h-20 w-20 sm:h-24 sm:w-24 shrink-0 overflow-hidden rounded-2xl shadow-xs',
+              isDark ? 'bg-neutral-800 border border-white/10' : 'bg-canvas border border-black/5'
+            )}
+          >
             <Image
               src={product.photo_url}
               alt={product.name}
@@ -107,8 +123,12 @@ export function ProductCard({
         )}
       </div>
 
-      {/* Botones de acción directos */}
-      <div className={cn('mt-3.5 flex items-center gap-1.5 pt-2 border-t', isDark ? 'border-white/10' : 'border-black/[0.04]')}>
+      <div
+        className={cn(
+          'mt-3.5 flex items-center gap-1.5 pt-2 border-t',
+          isDark ? 'border-white/10' : 'border-black/[0.04]'
+        )}
+      >
         <button
           type="button"
           onClick={() => onOrderAtTable(product)}
@@ -147,4 +167,4 @@ export function ProductCard({
       </div>
     </article>
   );
-}
+});
