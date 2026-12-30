@@ -1,12 +1,11 @@
 'use client';
 
-import { useEffect } from 'react';
 import Image from 'next/image';
-import { ArrowLeft, Download, Printer, QrCode } from 'lucide-react';
+import { ArrowLeft, Printer } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
 import type { Category, Product, Store } from '@/lib/types';
-import { formatPrice, menuUrl } from '@/lib/utils';
+import { formatPrice, formatWhatsappDisplay, getEffectiveProductPrice, menuUrl } from '@/lib/utils';
 
 type Props = {
   store: Store;
@@ -16,13 +15,14 @@ type Props = {
 
 export function PrintPdfView({ store, categories, products }: Props) {
   const url = menuUrl(store.slug);
+  const formattedWp = formatWhatsappDisplay(store.whatsapp) || store.whatsapp;
 
-  // Organizar secciones
-  const sections = categories
+  // Organizar secciones sin mutar props originales
+  const sections = [...categories]
     .sort((a, b) => a.order - b.order)
     .map((category) => ({
       category,
-      products: products
+      products: [...products]
         .filter((p) => p.category_id === category.id && p.available)
         .sort((a, b) => a.order - b.order),
     }))
@@ -86,6 +86,7 @@ export function PrintPdfView({ store, categories, products }: Props) {
                       src={store.logo_url}
                       alt={store.name}
                       fill
+                      priority
                       sizes="56px"
                       className="object-cover"
                     />
@@ -106,7 +107,7 @@ export function PrintPdfView({ store, categories, products }: Props) {
               {/* Teléfono / WhatsApp de Pedidos */}
               <div className="mt-3 flex flex-wrap items-center gap-3 text-xs font-bold text-neutral-800">
                 <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2.5 py-1 text-emerald-900 border border-emerald-300">
-                  <WhatsAppIcon className="h-3.5 w-3.5 text-emerald-700" /> WhatsApp: {store.whatsapp}
+                  <WhatsAppIcon className="h-3.5 w-3.5 text-emerald-700" /> WhatsApp: {formattedWp}
                 </span>
                 <span className="text-neutral-500 text-[11.5px]">
                   Pedidos y delivery directo sin comisión
@@ -182,7 +183,7 @@ export function PrintPdfView({ store, categories, products }: Props) {
                         </div>
                         <div className="mt-1.5 rounded bg-neutral-100 py-0.5">
                           <span className="text-[12px] font-black text-neutral-950 tabular-nums">
-                            {formatPrice(p.price)}
+                            {formatPrice(getEffectiveProductPrice(p))}
                           </span>
                         </div>
                       </div>
@@ -266,8 +267,8 @@ export function PrintPdfView({ store, categories, products }: Props) {
         {/* Pie de Página del Folleto */}
         <footer className="mt-8 border-t-2 border-neutral-900 pt-3 text-center text-[10.5px] font-semibold text-neutral-600 flex items-center justify-between">
           <span>{store.name} · Carta y Folleto Oficial</span>
-          <span>Pedidos al WhatsApp: {store.whatsapp}</span>
-          <span className="font-mono text-[9.5px]">cartaapp.com</span>
+          <span>Pedidos al WhatsApp: {formattedWp}</span>
+          <span className="font-mono text-[9.5px]">cartaapp.com.ar</span>
         </footer>
       </main>
 

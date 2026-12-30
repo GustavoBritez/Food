@@ -4,7 +4,7 @@ import Image from 'next/image';
 import { useEffect, useRef, useState } from 'react';
 import { Camera, Film, Loader2, Plus, Trash2 } from 'lucide-react';
 import { Sheet } from '@/components/ui/Sheet';
-import { removeImageByUrl, uploadImage, uploadVideo } from '@/lib/storage';
+import { cleanupUnusedMediaClient, uploadImage, uploadVideo } from '@/lib/storage';
 import { createClient } from '@/lib/supabase/client';
 import type { Category, PriceVariant, Product, ProductBadge } from '@/lib/types';
 
@@ -50,8 +50,18 @@ export function ProductModal({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
+  const sessionTempMediaRef = useRef<Set<string>>(new Set());
+
+  function handleSafeClose() {
+    if (sessionTempMediaRef.current.size > 0) {
+      cleanupUnusedMediaClient(Array.from(sessionTempMediaRef.current));
+      sessionTempMediaRef.current.clear();
+    }
+    onClose();
+  }
 
   useEffect(() => {
+    sessionTempMediaRef.current.clear();
     if (product) {
       setName(product.name);
       setDescription(product.description ?? '');
@@ -98,9 +108,10 @@ export function ProductModal({
       const supabase = createClient();
       const prevPhoto = photoUrl;
       const url = await uploadImage(supabase, userId, file);
-      // Si había subido una foto temporal en esta misma sesión sin guardar aún, la limpiamos
+      sessionTempMediaRef.current.add(url);
       if (prevPhoto && prevPhoto !== product?.photo_url) {
-        removeImageByUrl(supabase, prevPhoto);
+        sessionTempMediaRef.current.delete(prevPhoto);
+        cleanupUnusedMediaClient([prevPhoto]);
       }
       setPhotoUrl(url);
     } catch (err: unknown) {
@@ -121,8 +132,10 @@ export function ProductModal({
       const supabase = createClient();
       const prevVideo = videoUrl;
       const url = await uploadVideo(supabase, userId, file);
+      sessionTempMediaRef.current.add(url);
       if (prevVideo && prevVideo !== product?.video_url) {
-        removeImageByUrl(supabase, prevVideo);
+        sessionTempMediaRef.current.delete(prevVideo);
+        cleanupUnusedMediaClient([prevVideo]);
       }
       setVideoUrl(url);
     } catch (err: unknown) {
@@ -173,11 +186,18 @@ export function ProductModal({
         badges,
         order: Number(order) || 0,
       });
+      // Ya quedó persistido en BD: no limpiar los archivos recién asignados
+      if (photoUrl) sessionTempMediaRef.current.delete(photoUrl);
+      if (videoUrl) sessionTempMediaRef.current.delete(videoUrl);
+      if (sessionTempMediaRef.current.size > 0) {
+        cleanupUnusedMediaClient(Array.from(sessionTempMediaRef.current));
+        sessionTempMediaRef.current.clear();
+      }
       onClose();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : '';
       if (msg.includes('row-level security') || msg.includes('42501')) {
-        setError('Para guardar platos necesitás activar tu mes gratis o suscribirte con Mercado Pago desde el banner superior.');
+        setError('Tu 1er negocio siempre es gratis. Para editar sucursales adicionales necesitás contar con un Plan Mensual o Anual vigente.');
       } else {
         setError(msg || 'Error al guardar el producto.');
       }
@@ -189,7 +209,7 @@ export function ProductModal({
   return (
     <Sheet
       open={open}
-      onClose={onClose}
+      onClose={handleSafeClose}
       title={product ? 'Editar Producto' : 'Nuevo Producto'}
     >
       <form onSubmit={handleSubmit} className="space-y-4 py-2">
@@ -311,7 +331,20 @@ export function ProductModal({
               id="prod-cat"
               required
               value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
+              onChange={(e) => {
+                const nextCatId = e.target.value;
+                setCategoryId(nextCatId);
+                const nextCat = categories.find((c) => c.id === nextCatId);
+                if (
+                  nextCat?.price_columns &&
+                  nextCat.price_columns.length > 0 &&
+                  priceVariants.length === 0
+                ) {
+                  setPriceVariants(
+                    nextCat.price_columns.map((col) => ({ label: col, price: 0 }))
+                  );
+                }
+              }}
               className="input appearance-none bg-white pr-8"
             >
               {categories.map((c) => (

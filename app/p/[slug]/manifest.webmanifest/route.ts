@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { DEMO_BRANCH_SLUG, DEMO_BRANCH_STORE, DEMO_SLUG, DEMO_STORE } from '@/lib/demo';
 import { createPublicClient } from '@/lib/supabase/public';
+import { SLUG_REGEX } from '@/lib/utils';
 
 export const revalidate = 3600;
 
@@ -25,7 +26,7 @@ export async function GET(
     tagline = DEMO_BRANCH_STORE.tagline || tagline;
     accentColor = DEMO_BRANCH_STORE.accent_color || '#f97316';
     bgColor = DEMO_BRANCH_STORE.bg_color || '#0a0a0a';
-  } else {
+  } else if (SLUG_REGEX.test(cleanSlug)) {
     try {
       const supabase = createPublicClient();
       const { data: store } = await supabase

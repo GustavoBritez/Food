@@ -2,7 +2,7 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarDays,
   Check,
@@ -22,6 +22,8 @@ import { Logo } from '@/components/Logo';
 import { GhibliFoodIcon, GHIBLI_FOOD_CATALOG } from '@/components/map/GhibliFoodIcons';
 import { PublicDrawer } from '@/components/navigation/PublicDrawer';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
+import { buildMapTileUrl, MAP_ATTRIBUTION_TEXT } from '@/lib/map/tiles';
+import { trackEvent } from '@/lib/marketing/track';
 import type {
   BusinessType,
   GastroEvent,
@@ -34,6 +36,7 @@ type StoreOption = {
   id: string;
   name: string;
   slug: string;
+  whatsapp?: string;
   business_type?: BusinessType;
 };
 
@@ -81,6 +84,7 @@ function formatEventDateRange(startsAt?: string | null, endsAt?: string | null) 
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
+    timeZone: 'America/Argentina/Buenos_Aires',
   });
   if (startsAt && endsAt) {
     return `${fmt.format(new Date(startsAt))} – ${fmt.format(new Date(endsAt))}`;
@@ -159,6 +163,44 @@ export function GastroMapClient({
     startWorldY: 0,
   });
 
+  // Punteros activos para soporte de pinch-to-zoom con dos dedos en móviles
+  const activePointers = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchState = useRef<{ initialDist: number; initialZoom: number } | null>(null);
+  const wheelAccumRef = useRef({ delta: 0, lastStepMs: 0 });
+
+  useEffect(() => {
+    setJoinSuccessMsg(null);
+    setErrorMsg(null);
+  }, [selectedEventId, selectedMarker?.id]);
+
+  // Listener nativo no-pasivo de rueda/trackpad con acumulador suave para no saltar 4 niveles de golpe
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('[data-map-ui="true"]')) {
+        return;
+      }
+      e.preventDefault();
+      const now = Date.now();
+      wheelAccumRef.current.delta += e.deltaY;
+
+      if (
+        Math.abs(wheelAccumRef.current.delta) >= 45 &&
+        now - wheelAccumRef.current.lastStepMs >= 130
+      ) {
+        const step = wheelAccumRef.current.delta < 0 ? 1 : -1;
+        wheelAccumRef.current.delta = 0;
+        wheelAccumRef.current.lastStepMs = now;
+        setZoom((z) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z + step)));
+      }
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
   useEffect(() => {
     const updateSize = () => {
       const el = viewportRef.current;
@@ -190,7 +232,7 @@ export function GastroMapClient({
       for (let ty = minTileY; ty <= maxTileY; ty++) {
         tiles.push({
           key: `${zoom}-${tx}-${ty}`,
-          url: `https://tile.openstreetmap.org/${zoom}/${wrappedX}/${ty}.png`,
+          url: buildMapTileUrl(zoom, wrappedX, ty),
           left: tx * TILE_SIZE - (centerWorldX - halfW),
           top: ty * TILE_SIZE - (centerWorldY - halfH),
         });
@@ -205,9 +247,34 @@ export function GastroMapClient({
     return markers.filter((m) => m.food_type === selectedFoodFilter);
   }, [markers, selectedFoodFilter]);
 
+  const visibleEvents = useMemo(() => {
+    if (selectedFoodFilter === 'all' || selectedFoodFilter === 'events') {
+      return events;
+    }
+    return [];
+  }, [events, selectedFoodFilter]);
+
+  const getTwoPointerDistance = () => {
+    const pts = Array.from(activePointers.current.values());
+    if (pts.length < 2) return 0;
+    return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('[data-map-ui="true"]')) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    activePointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointers.current.size === 2) {
+      dragState.current.dragging = false;
+      dragState.current.moved = true;
+      pinchState.current = {
+        initialDist: Math.max(20, getTwoPointerDistance()),
+        initialZoom: zoom,
+      };
+      return;
+    }
+
     dragState.current = {
       dragging: true,
       moved: false,
@@ -219,6 +286,26 @@ export function GastroMapClient({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointers.current.has(e.pointerId)) {
+      activePointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (activePointers.current.size === 2 && pinchState.current) {
+      const dist = getTwoPointerDistance();
+      if (dist > 10) {
+        const ratio = dist / pinchState.current.initialDist;
+        const deltaZoom = Math.round(Math.log2(ratio));
+        const targetZoom = Math.max(
+          MIN_ZOOM,
+          Math.min(MAX_ZOOM, pinchState.current.initialZoom + deltaZoom)
+        );
+        if (targetZoom !== zoom) {
+          setZoom(targetZoom);
+        }
+      }
+      return;
+    }
+
     if (!dragState.current.dragging) return;
     const dx = e.clientX - dragState.current.startX;
     const dy = e.clientY - dragState.current.startY;
@@ -236,6 +323,11 @@ export function GastroMapClient({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    activePointers.current.delete(e.pointerId);
+    if (activePointers.current.size < 2) {
+      pinchState.current = null;
+    }
+
     if (!dragState.current.dragging) return;
     const wasClick = !dragState.current.moved;
     dragState.current.dragging = false;
@@ -258,14 +350,6 @@ export function GastroMapClient({
       setSelectedEventId(null);
     }
   };
-
-  const handleWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setZoom((z) => {
-      const next = e.deltaY < 0 ? z + 1 : z - 1;
-      return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next));
-    });
-  }, []);
 
   function locateMe() {
     if (typeof navigator === 'undefined' || !navigator.geolocation) return;
@@ -465,6 +549,7 @@ export function GastroMapClient({
             event_id: ev.id,
             note: joinNote.trim() || null,
             remove_loose_pin: chosen?.business_type === 'food_truck',
+            contact_whatsapp: chosen?.whatsapp || undefined,
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -482,26 +567,32 @@ export function GastroMapClient({
   }
 
   async function handleQuickLeaveEvent(ev: GastroEvent, storeId: string) {
+    if (!confirm('¿Retirar este negocio del Punto de Evento?')) return;
     try {
       setJoiningBusy(true);
+      setErrorMsg(null);
       const res = await fetch(
         `/api/map-events/participants?event_id=${encodeURIComponent(
           ev.id
         )}&store_id=${encodeURIComponent(storeId)}`,
         { method: 'DELETE' }
       );
-      if (res.ok) {
-        setEvents((prev) =>
-          prev.map((item) =>
-            item.id === ev.id
-              ? {
-                  ...item,
-                  participants: item.participants.filter((p) => p.store_id !== storeId),
-                }
-              : item
-          )
-        );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'No se pudo retirar el negocio del evento.');
       }
+      setEvents((prev) =>
+        prev.map((item) =>
+          item.id === ev.id
+            ? {
+                ...item,
+                participants: item.participants.filter((p) => p.store_id !== storeId),
+              }
+            : item
+        )
+      );
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Error al salir del evento.');
     } finally {
       setJoiningBusy(false);
     }
@@ -624,7 +715,7 @@ export function GastroMapClient({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onWheel={handleWheel}
+        onPointerCancel={handlePointerUp}
         className={cn(
           'relative flex-1 select-none overflow-hidden touch-none',
           placingMode !== 'none' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
@@ -655,8 +746,8 @@ export function GastroMapClient({
           ))}
         </div>
 
-        {/* PUNTOS DE EVENTO (destacados en el Paseo Gastronómico) */}
-        {events.map((ev) => {
+        {/* PUNTOS DE EVENTO (visibles en Todos o Eventos) */}
+        {visibleEvents.map((ev) => {
           const ex = lngToWorldX(ev.lng, zoom) - (centerWorldX - viewportSize.w / 2);
           const ey = latToWorldY(ev.lat, zoom) - (centerWorldY - viewportSize.h / 2);
           if (ex < -80 || ex > viewportSize.w + 80 || ey < -80 || ey > viewportSize.h + 80) {
@@ -673,6 +764,11 @@ export function GastroMapClient({
                 setSelectedEventId(ev.id);
                 setSelectedMarker(null);
                 setDraftCoords(null);
+                trackEvent({
+                  eventName: 'event_view',
+                  audience: 'b2c',
+                  neighborhood: ev.address_label ?? null,
+                });
               }}
               style={{ left: `${ex}px`, top: `${ey}px` }}
               className={cn(
@@ -717,6 +813,11 @@ export function GastroMapClient({
                 setSelectedMarker(marker);
                 setSelectedEventId(null);
                 setDraftCoords(null);
+                trackEvent({
+                  eventName: 'map_pin_click',
+                  audience: 'b2c',
+                  storeId: marker.store_id ?? null,
+                });
               }}
               style={{ left: `${mx}px`, top: `${my}px` }}
               className={cn(
@@ -1217,8 +1318,8 @@ export function GastroMapClient({
           </div>
         )}
 
-        <div className="pointer-events-none absolute bottom-1.5 left-3 text-[10px] text-[#3d2c24]/55">
-          © OpenStreetMap contributors
+        <div className="pointer-events-none absolute bottom-1.5 left-3 text-[10px] text-[#3d2c24]/65">
+          {MAP_ATTRIBUTION_TEXT}
         </div>
       </div>
     </div>

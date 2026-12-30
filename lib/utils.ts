@@ -12,6 +12,28 @@ export function formatPrice(value: number | string) {
   return `$${priceFormatter.format(Number(value) || 0)}`;
 }
 
+/**
+ * Calcula el precio efectivo de un plato considerando `price_variants` (ej. tablas tipo pizza Grande/Chica
+ * cuyo precio base es 0). Evita mostrar o filtrar $0 en Reels, Lista, Filtros y Catálogo Admin.
+ */
+export function getEffectiveProductPrice(product: {
+  price: number | string;
+  price_variants?: Array<{ label: string; price: number | string }> | null;
+}): number {
+  const base = Number(product.price) || 0;
+  if (base > 0) return base;
+  const variants = product.price_variants;
+  if (!Array.isArray(variants) || variants.length === 0) return 0;
+  let minPositive = Infinity;
+  for (const v of variants) {
+    const vp = Number(v.price);
+    if (Number.isFinite(vp) && vp > 0 && vp < minPositive) {
+      minPositive = vp;
+    }
+  }
+  return Number.isFinite(minPositive) ? minPositive : 0;
+}
+
 /** Normaliza para búsquedas: sin tildes, minúsculas */
 export function normalizeText(value: string) {
   return value
@@ -49,6 +71,7 @@ export const RESERVED_SLUGS = [
   'mapa',
   'que-hacemos',
   'gestionar',
+  'marketing',
 ];
 export function isReservedSlug(slug: string) {
   return RESERVED_SLUGS.includes(slug.trim().toLowerCase());

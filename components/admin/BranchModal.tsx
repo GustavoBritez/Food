@@ -12,7 +12,12 @@ import {
 } from 'lucide-react';
 import { Sheet } from '@/components/ui/Sheet';
 import { getStoreAllowance } from '@/lib/billing/entitlements';
-import { MERCADOPAGO_PLANS, type PlanId } from '@/lib/mercadopago';
+import {
+  buildPricingSnapshotFromMep,
+  DEFAULT_MEP_RATE,
+  type BillingPricingSnapshot,
+  type PlanId,
+} from '@/lib/billing/plans';
 import { createClient } from '@/lib/supabase/client';
 import type { BusinessType, Store } from '@/lib/types';
 import { cn, isReservedSlug, normalizeWhatsapp, SLUG_REGEX, slugify } from '@/lib/utils';
@@ -25,6 +30,7 @@ type Props = {
   userId: string;
   onCreated: (newBranch: Store) => void;
   onExtraSlotPurchased?: (updatedStore: Store) => void;
+  pricing?: BillingPricingSnapshot;
 };
 
 export function BranchModal({
@@ -35,7 +41,9 @@ export function BranchModal({
   userId,
   onCreated,
   onExtraSlotPurchased,
+  pricing: pricingProp,
 }: Props) {
+  const pricing = pricingProp ?? buildPricingSnapshotFromMep(DEFAULT_MEP_RATE);
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [businessType, setBusinessType] = useState<BusinessType>('local');
@@ -205,10 +213,13 @@ export function BranchModal({
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold text-ink">Plan Mensual</span>
               <span className="text-lg font-extrabold text-ink">
-                ${MERCADOPAGO_PLANS.monthly.formattedPrice}{' '}
+                USD {pricing.plans.monthly.usd}{' '}
                 <span className="text-xs font-normal text-muted">/ mes</span>
               </span>
             </div>
+            <p className="mt-0.5 text-[11px] font-medium text-muted">
+              ~${pricing.plans.monthly.formattedArs} ARS al Dólar MEP (${pricing.formattedMepRate})
+            </p>
             <p className="mt-1 text-xs text-muted">Hasta 3 negocios activos con QR propio.</p>
             <button
               type="button"
@@ -219,7 +230,7 @@ export function BranchModal({
               {checkoutPlan === 'monthly' ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                'Activar Mensual'
+                `Activar Mensual ($${pricing.plans.monthly.formattedArs} ARS)`
               )}
             </button>
           </div>
@@ -230,10 +241,13 @@ export function BranchModal({
                 <Sparkles className="h-3.5 w-3.5 text-emerald-600" /> Plan Anual
               </span>
               <span className="text-lg font-extrabold text-ink">
-                ${MERCADOPAGO_PLANS.yearly.formattedPrice}{' '}
+                USD {pricing.plans.yearly.usd}{' '}
                 <span className="text-xs font-normal text-muted">/ año</span>
               </span>
             </div>
+            <p className="mt-0.5 text-[11px] font-medium text-muted">
+              ~${pricing.plans.yearly.formattedArs} ARS al Dólar MEP (${pricing.formattedMepRate})
+            </p>
             <ul className="mt-2 space-y-1 text-xs text-muted">
               <li className="flex items-center gap-1.5">
                 <Check className="h-3.5 w-3.5 text-emerald-600" /> Hasta 3 negocios + 2 meses gratis
@@ -251,7 +265,7 @@ export function BranchModal({
               {checkoutPlan === 'yearly' ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                'Activar Anual'
+                `Activar Anual ($${pricing.plans.yearly.formattedArs} ARS)`
               )}
             </button>
           </div>
@@ -262,7 +276,7 @@ export function BranchModal({
     );
   }
 
-  // Caso B: Plan Mensual/Anual activo pero llegó al tope de negocios -> Comprar cupo extra ($25.000)
+  // Caso B: Plan Mensual/Anual activo pero llegó al tope de negocios -> Comprar cupo extra (USD 25 al MEP)
   if (!allowance.hasAvailableBranchSlot) {
     return (
       <Sheet
@@ -275,8 +289,13 @@ export function BranchModal({
           <div className="rounded-2xl border border-black/10 bg-canvas p-4">
             <div className="flex items-baseline justify-between">
               <span className="text-sm font-bold text-ink">+1 Negocio / Sucursal</span>
-              <span className="text-xl font-extrabold text-ink">$25.000 ARS</span>
+              <span className="text-xl font-extrabold text-ink">
+                USD {pricing.plans.extra_branch.usd}
+              </span>
             </div>
+            <p className="mt-0.5 text-[11.5px] font-semibold text-ink/80">
+              ~${pricing.plans.extra_branch.formattedArs} ARS · Dólar MEP (${pricing.formattedMepRate})
+            </p>
             <p className="mt-1 text-xs text-muted">
               Hereda tu catálogo con link, QR y WhatsApp independiente.
             </p>

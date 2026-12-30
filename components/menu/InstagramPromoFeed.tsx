@@ -28,6 +28,7 @@ import { PublicDrawer } from '@/components/navigation/PublicDrawer';
 import { PwaInstallButton } from '@/components/PwaInstallButton';
 import { Sheet } from '@/components/ui/Sheet';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
+import { trackEvent } from '@/lib/marketing/track';
 import { whatsappUrl } from '@/lib/order';
 import type { DirectoryStore, PromoPost } from '@/lib/types';
 import { cn, formatPrice, normalizeText } from '@/lib/utils';
@@ -36,6 +37,7 @@ type Props = {
   posts: PromoPost[];
   stores: DirectoryStore[];
   fromSlug?: string | null;
+  renderedAtMs?: number;
 };
 
 const RUBRO_CHIPS = [
@@ -49,12 +51,16 @@ const RUBRO_CHIPS = [
   { id: 'Saludable', label: 'Saludable', emoji: '🥗' },
 ];
 
-function getDaysRemaining(expiresAt: string) {
-  const diffMs = new Date(expiresAt).getTime() - Date.now();
+function getDaysRemaining(expiresAt: string, refNowMs: number) {
+  const diffMs = new Date(expiresAt).getTime() - refNowMs;
   return Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
 }
 
-export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
+export function InstagramPromoFeed({ posts, stores, fromSlug, renderedAtMs }: Props) {
+  const [nowMs, setNowMs] = useState<number>(() => renderedAtMs ?? 0);
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, []);
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [selectedLocation, setSelectedLocation] = useState<string>('all');
@@ -200,9 +206,11 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
     return list;
   }, [stores, deferredQuery, storeSearchIndex, selectedLocation, selectedRubro, onlyPromos, onlyFoodTrucks, onlyFavorites, likedStoreIds, sortBy]);
 
-  // Promociones filtradas también por ubicación si el usuario eligió una zona específica
-  const filteredPromos = useMemo(() => {
-    if (selectedLocation === 'all') return posts;
+  // Promociones filtradas por ubicación con indicación explícita si no hay promos locales en ese barrio
+  const { filteredPromos, showingCityFallbackPromos } = useMemo(() => {
+    if (selectedLocation === 'all') {
+      return { filteredPromos: posts, showingCityFallbackPromos: false };
+    }
     const matchingSlugs = new Set(
       stores
         .filter(
@@ -213,11 +221,14 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
         .map((s) => s.slug)
     );
     const matching = posts.filter((p) => p.store_slug && matchingSlugs.has(p.store_slug));
-    return matching.length > 0 ? matching : posts;
+    if (matching.length > 0) {
+      return { filteredPromos: matching, showingCityFallbackPromos: false };
+    }
+    return { filteredPromos: posts, showingCityFallbackPromos: posts.length > 0 };
   }, [posts, stores, selectedLocation]);
 
   return (
-    <div className="min-h-dvh bg-neutral-950 text-white pb-20">
+    <div className="min-h-dvh bg-neutral-950 text-white pb-20 scheme-dark">
       {/* =====================================================================
           1. TOP HEADER ESTILO APPLE + APP DE COMIDA (Sin Delivery)
          ===================================================================== */}
@@ -416,11 +427,13 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
            ===================================================================== */}
         {filteredPromos.length > 0 && (
           <section aria-label="Promociones vigentes">
-            <div className="mb-2.5 flex items-center justify-between">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-1">
               <div className="flex items-center gap-1.5">
                 <Flame className="h-4 w-4 text-rose-400" />
                 <h2 className="text-[14px] font-bold tracking-tight text-white">
-                  Promos Destacadas (15 días)
+                  {showingCityFallbackPromos
+                    ? `Otras Promos Destacadas en CABA (sin promos en ${selectedLocation})`
+                    : 'Promos Destacadas (15 días)'}
                 </h2>
               </div>
               <span className="text-[11px] text-white/50">Tocá para ver y pedir</span>
@@ -428,12 +441,20 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
 
             <div className="no-scrollbar -mx-3.5 flex snap-x snap-mandatory gap-3 overflow-x-auto px-3.5 pb-1">
               {filteredPromos.map((post) => {
-                const daysLeft = getDaysRemaining(post.expires_at);
+                const daysLeft = nowMs > 0 ? getDaysRemaining(post.expires_at, nowMs) : null;
                 return (
                   <button
                     key={post.id}
                     type="button"
-                    onClick={() => setActivePromo(post)}
+                    onClick={() => {
+                      setActivePromo(post);
+                      trackEvent({
+                        eventName: 'promo_click',
+                        audience: 'b2c',
+                        storeId: post.store_id,
+                        neighborhood: selectedLocation !== 'all' ? selectedLocation : null,
+                      });
+                    }}
                     className="group relative flex h-36 w-[84%] sm:w-[320px] shrink-0 snap-start overflow-hidden rounded-3xl border border-white/10 bg-neutral-900 text-left shadow-lg transition active:scale-[0.98]"
                   >
                     {/* Lado izquierdo: gradiente marca + texto promo */}
@@ -469,9 +490,11 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
                         sizes="180px"
                         className="object-cover transition duration-500 group-hover:scale-105"
                       />
-                      <span className="absolute right-2 top-2 inline-flex items-center gap-0.5 rounded-full bg-black/70 px-2 py-0.5 text-[9.5px] font-bold text-amber-300 backdrop-blur-md">
-                        <Clock className="h-2.5 w-2.5" /> {daysLeft}d
-                      </span>
+                      {daysLeft !== null && (
+                        <span className="absolute right-2 top-2 inline-flex items-center gap-0.5 rounded-full bg-black/70 px-2 py-0.5 text-[9.5px] font-bold text-amber-300 backdrop-blur-md">
+                          <Clock className="h-2.5 w-2.5" /> {daysLeft}d
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
@@ -545,6 +568,7 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
                 setSelectedRubro('all');
                 setOnlyPromos(false);
                 setOnlyFoodTrucks(false);
+                setOnlyFavorites(false);
               }}
               className="btn-apple-pill mt-4"
             >
@@ -588,7 +612,8 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <h3 className="truncate text-[15px] font-bold text-white">{store.name}</h3>
-                      {store.is_branch && (
+                      {(store.business_type === 'food_truck' ||
+                        (store.category_tag || '').toLowerCase().includes('truck')) && (
                         <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300 shrink-0">
                           Food Truck
                         </span>
@@ -756,6 +781,14 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
                         )}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={() =>
+                          trackEvent({
+                            eventName: 'whatsapp_click',
+                            audience: 'b2c',
+                            storeId: store.id,
+                            neighborhood: store.location ?? null,
+                          })
+                        }
                         className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#25D366] px-4 text-[13px] font-bold text-neutral-950 shadow-sm transition hover:brightness-105 active:scale-[0.98]"
                         title="Escribir por WhatsApp"
                       >
@@ -860,9 +893,9 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
         onClose={() => setActivePromo(null)}
         title={activePromo?.store_name}
         description={
-          activePromo
-            ? `Promoción vigente · Quedan ${getDaysRemaining(activePromo.expires_at)} días`
-            : undefined
+          activePromo && nowMs > 0
+            ? `Promoción vigente · Quedan ${getDaysRemaining(activePromo.expires_at, nowMs)} días`
+            : 'Promoción vigente'
         }
       >
         {activePromo && (
@@ -899,6 +932,13 @@ export function InstagramPromoFeed({ posts, stores, fromSlug }: Props) {
                 )}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() =>
+                  trackEvent({
+                    eventName: 'whatsapp_click',
+                    audience: 'b2c',
+                    storeId: activePromo.store_id,
+                  })
+                }
                 className="btn-whatsapp h-12 w-full"
               >
                 <WhatsAppIcon className="h-4 w-4" />

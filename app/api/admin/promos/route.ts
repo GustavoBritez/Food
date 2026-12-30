@@ -5,7 +5,7 @@ import { safelyRemoveUnusedStoragePaths } from '@/lib/publications/safeStorageCl
 import { extractStoragePathFromUrl } from '@/lib/storage';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { AdminFeedPost } from '@/lib/types';
-import { normalizeWhatsapp } from '@/lib/utils';
+import { normalizeWhatsapp, SLUG_REGEX } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,6 +52,9 @@ export async function GET() {
 
     const admin = createAdminClient();
     const expiredCleanedCount = await purgeExpiredPromos(admin);
+    if (expiredCleanedCount > 0) {
+      invalidateExploreCache();
+    }
 
     const nowIso = new Date().toISOString();
     const [{ data: promos, error: promosErr }, { data: stores }] = await Promise.all([
@@ -127,6 +130,12 @@ export async function POST(req: Request) {
     if (storeName.length < 2 || storeName.length > 80) {
       return NextResponse.json(
         { error: 'El nombre del local debe tener entre 2 y 80 caracteres.' },
+        { status: 400 }
+      );
+    }
+    if (storeSlug && !SLUG_REGEX.test(storeSlug)) {
+      return NextResponse.json(
+        { error: 'El slug del local solo admite letras minúsculas, números y guiones.' },
         { status: 400 }
       );
     }
@@ -358,23 +367,36 @@ export async function PATCH(req: Request) {
           storeWhatsapp = normalizeWhatsapp(s.whatsapp || '');
           storeLogoUrl = s.logo_url;
         }
-      } else if (rawSid === '__CUSTOM__' || !rawSid) {
+      } else if (rawSid === '__UNLINK__' || !rawSid) {
         storeId = null;
       }
+      // Nota: si rawSid === '__CUSTOM__' ("Mantener datos actuales"), se conserva existing.store_id
     }
 
-    if (body.store_name !== undefined && !storeId) {
+    if (body.store_name !== undefined && (!storeId || body.store_id === '__UNLINK__')) {
       storeName = String(body.store_name || '').trim();
     }
-    if (body.store_slug !== undefined && !storeId) {
+    if (body.store_slug !== undefined && (!storeId || body.store_id === '__UNLINK__')) {
       storeSlug = String(body.store_slug || '').trim().toLowerCase() || null;
+      if (storeSlug && !SLUG_REGEX.test(storeSlug)) {
+        return NextResponse.json(
+          { error: 'El slug del local solo admite letras minúsculas, números y guiones.' },
+          { status: 400 }
+        );
+      }
     }
-    if (body.store_whatsapp !== undefined && !storeId) {
+    if (body.store_whatsapp !== undefined && (!storeId || body.store_id === '__UNLINK__')) {
       storeWhatsapp = normalizeWhatsapp(String(body.store_whatsapp || ''));
     }
 
     if (storeName.length < 2 || storeName.length > 80) {
       return NextResponse.json({ error: 'Nombre del local inválido.' }, { status: 400 });
+    }
+    if (storeSlug && !SLUG_REGEX.test(storeSlug)) {
+      return NextResponse.json(
+        { error: 'El slug del local solo admite letras minúsculas, números y guiones.' },
+        { status: 400 }
+      );
     }
     if (!/^[0-9]{8,15}$/.test(storeWhatsapp)) {
       return NextResponse.json({ error: 'WhatsApp del local inválido.' }, { status: 400 });

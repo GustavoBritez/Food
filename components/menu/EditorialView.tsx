@@ -18,7 +18,7 @@ import { ClocheIcon } from '@/components/ClocheIcon';
 import { PwaInstallButton } from '@/components/PwaInstallButton';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
 import type { FontPair, Product, ProductBadge, PublicStore } from '@/lib/types';
-import { cn, formatPrice, normalizeText } from '@/lib/utils';
+import { cn, formatPrice, getEffectiveProductPrice, normalizeText } from '@/lib/utils';
 import type { MenuActions, MenuSection } from './PublicMenu';
 
 type Props = {
@@ -413,7 +413,7 @@ export function EditorialView({ store, sections, actions, preview }: Props) {
                                 title="Pedir combo por WhatsApp con 1 clic"
                               >
                                 <span className="text-[15px] sm:text-[17px] font-black tracking-tight tabular-nums">
-                                  {formatPrice(p.price)}
+                                  {formatPrice(getEffectiveProductPrice(p))}
                                 </span>
                                 <WhatsAppIcon className="h-4 w-4 shrink-0" />
                               </button>
@@ -564,7 +564,8 @@ export function EditorialView({ store, sections, actions, preview }: Props) {
                     <div className="divide-y divide-current/10 space-y-5">
                       {products.map((p) => {
                         const qty = actions.qtyOf(p.id);
-                        const netPrice = showNetPrice ? Math.round(p.price / 1.21) : null;
+                        const effPrice = getEffectiveProductPrice(p);
+                        const netPrice = showNetPrice ? Math.round(effPrice / 1.21) : null;
                         const badges = p.badges ?? [];
                         const hasVariants = Boolean(p.price_variants && p.price_variants.length > 0);
 
@@ -584,7 +585,8 @@ export function EditorialView({ store, sections, actions, preview }: Props) {
                                     </h3>
                                     <span className="flex-1 min-w-[8px] border-b border-dotted border-current/35 mb-1" />
                                     <span className="shrink-0 font-bold tabular-nums text-[var(--accent)] whitespace-nowrap pl-0.5">
-                                      • {formatPrice(p.price)}
+                                      • {hasVariants && Number(p.price) === 0 ? 'Desde ' : ''}
+                                      {formatPrice(effPrice)}
                                     </span>
                                   </div>
                                 ) : priceFormat === 'minimal' ? (
@@ -598,7 +600,8 @@ export function EditorialView({ store, sections, actions, preview }: Props) {
                                       {p.name}
                                     </h3>
                                     <span className="shrink-0 font-semibold tabular-nums whitespace-nowrap opacity-90">
-                                      {formatPrice(p.price)}
+                                      {hasVariants && Number(p.price) === 0 ? 'Desde ' : ''}
+                                      {formatPrice(effPrice)}
                                     </span>
                                   </div>
                                 ) : (
@@ -612,7 +615,8 @@ export function EditorialView({ store, sections, actions, preview }: Props) {
                                       {p.name}
                                     </h3>
                                     <span className="shrink-0 inline-flex items-center rounded-full bg-[var(--accent)]/15 px-2.5 py-0.5 text-[14px] font-bold tabular-nums text-[var(--accent)] whitespace-nowrap">
-                                      {formatPrice(p.price)}
+                                      {hasVariants && Number(p.price) === 0 ? 'Desde ' : ''}
+                                      {formatPrice(effPrice)}
                                     </span>
                                   </div>
                                 )}
@@ -755,12 +759,15 @@ export function EditorialView({ store, sections, actions, preview }: Props) {
         </main>
       </div>
 
-      {/* Mini-Selector Flotante de Variantes / Tamaños */}
+      {/* Mini-Selector Flotante de Variantes / Tamaños (contenido en simulador si preview=true) */}
       {variantModalProduct && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-xs animate-fade-in"
+          className={cn(
+            'inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-xs animate-fade-in',
+            preview ? 'absolute' : 'fixed'
+          )}
           onClick={() => setVariantModalProduct(null)}
         >
           <div
@@ -825,9 +832,14 @@ export function EditorialView({ store, sections, actions, preview }: Props) {
         </div>
       )}
 
-      {/* Barra de Pedido Flotante */}
+      {/* Barra de Pedido Flotante (contenida en simulador si preview=true) */}
       {actions.count > 0 && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 pb-safe flex justify-center">
+        <div
+          className={cn(
+            'pointer-events-none inset-x-0 bottom-0 z-30 px-4 pb-safe flex justify-center',
+            preview ? 'absolute' : 'fixed'
+          )}
+        >
           <button
             type="button"
             onClick={actions.openCart}

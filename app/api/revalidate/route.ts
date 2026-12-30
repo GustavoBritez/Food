@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
-import { invalidateExploreCache } from '@/lib/cache/tags';
+import { invalidateExploreCache, invalidateGastroMapCache } from '@/lib/cache/tags';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { SLUG_REGEX } from '@/lib/utils';
 
 /**
  * Invalida la caché ISR del menú público después de que el dueño edita.
- * Body opcional: { previousSlug } para limpiar la URL vieja si cambió el slug.
+ * Body opcional: { previousSlug } para limpiar la URL vieja si cambió el slug,
+ * verificando estrictamente que no pertenezca a otro dueño (anti-Cache-Busting).
  */
 export async function POST(request: Request) {
   const supabase = createClient();
@@ -20,19 +22,34 @@ export async function POST(request: Request) {
     .select('slug')
     .eq('created_by', user.id);
 
-  if (!stores || stores.length === 0) return NextResponse.json({ error: 'not_found' }, { status: 404 });
+  if (!stores || stores.length === 0) {
+    return NextResponse.json({ error: 'not_found' }, { status: 404 });
+  }
 
-  const body = (await request.json().catch(() => ({}))) as { previousSlug?: unknown; slug?: unknown };
-  const ownedSlugs = new Set<string>(stores.map((s) => s.slug as string));
+  const body = (await request.json().catch(() => ({}))) as { previousSlug?: unknown };
+  const ownedSlugs = new Set<string>(stores.map((s) => String(s.slug)));
   const slugsToRevalidate = new Set<string>(ownedSlugs);
 
-  // Solo permitimos invalidar previousSlug si el usuario cambió el slug de una tienda propia (máximo 1)
   if (
     typeof body.previousSlug === 'string' &&
     SLUG_REGEX.test(body.previousSlug) &&
     !ownedSlugs.has(body.previousSlug)
   ) {
-    slugsToRevalidate.add(body.previousSlug);
+    try {
+      const admin = createAdminClient();
+      const { data: existingOther } = await admin
+        .from('stores')
+        .select('created_by')
+        .eq('slug', body.previousSlug)
+        .maybeSingle();
+
+      // Solo invalidamos previousSlug si quedó libre (fue renombrado) o pertenece al mismo dueño
+      if (!existingOther || existingOther.created_by === user.id) {
+        slugsToRevalidate.add(body.previousSlug);
+      }
+    } catch {
+      /* si no está disponible admin client en local, omitimos previousSlug externo por seguridad */
+    }
   }
 
   slugsToRevalidate.forEach((slug) => {
@@ -40,6 +57,9 @@ export async function POST(request: Request) {
     revalidatePath(`/p/${slug}/pdf`);
     revalidatePath(`/p/${slug}/manifest.webmanifest`);
   });
+
   invalidateExploreCache();
+  invalidateGastroMapCache();
+
   return NextResponse.json({ revalidated: Array.from(slugsToRevalidate) });
 }

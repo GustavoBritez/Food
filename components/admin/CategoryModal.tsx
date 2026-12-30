@@ -74,7 +74,7 @@ export function CategoryModal({ open, onClose, category, onSave, nextOrder }: Pr
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : '';
       if (msg.includes('row-level security') || msg.includes('42501')) {
-        setError('Para guardar categorías necesitás activar tu mes gratis o suscribirte con Mercado Pago desde el banner superior.');
+        setError('Tu 1er negocio siempre es gratis. Para editar sucursales adicionales necesitás contar con un Plan Mensual o Anual vigente.');
       } else {
         setError(msg || 'Error al guardar la categoría.');
       }

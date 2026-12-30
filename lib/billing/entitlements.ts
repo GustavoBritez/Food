@@ -31,12 +31,13 @@ export function isPaidSubscriptionActive(
   if (store.id === 'demo-store' || store.id === 'demo-truck') return true;
   if (store.subscription_status !== 'active') return false;
 
-  // Si plan_type está presente (panel autenticado o base V4), debe ser explícitamente monthly o yearly
+  // Si plan_type está presente (panel autenticado o base V4+), debe ser explícitamente monthly o yearly
+  // y contar siempre con una fecha de vencimiento válida y futura (sin planes vitalicios accidentales)
   if (store.plan_type !== undefined && store.plan_type !== null) {
     if (store.plan_type !== 'monthly' && store.plan_type !== 'yearly') {
       return false;
     }
-    if (!store.current_period_end) return true;
+    if (!store.current_period_end) return false;
     const endMs = new Date(store.current_period_end).getTime();
     return Number.isFinite(endMs) && endMs > nowMs;
   }

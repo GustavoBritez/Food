@@ -24,7 +24,7 @@ import { Sheet } from '@/components/ui/Sheet';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
 import type { ButtonStyle, Product, PublicStore } from '@/lib/types';
 import { whatsappUrl } from '@/lib/order';
-import { cn, formatPrice, normalizeText } from '@/lib/utils';
+import { cn, formatPrice, getEffectiveProductPrice, normalizeText } from '@/lib/utils';
 import type { MenuActions, MenuSection } from './PublicMenu';
 
 type Slide = { product: Product; categoryId: string };
@@ -110,15 +110,13 @@ export function FeedView({ store, sections, actions, preview }: Props) {
     }
   }, [sections, activeCategoryId]);
 
-  // Detección de dispositivo para saber si el usuario está en PC o Celular
-  const [isDesktop, setIsDesktop] = useState(false);
+  const snapTimerRef = useRef<number | null>(null);
   useEffect(() => {
-    const checkDesktop = () => {
-      setIsDesktop(typeof window !== 'undefined' && window.innerWidth >= 768);
+    return () => {
+      if (snapTimerRef.current !== null) {
+        window.clearTimeout(snapTimerRef.current);
+      }
     };
-    checkDesktop();
-    window.addEventListener('resize', checkDesktop);
-    return () => window.removeEventListener('resize', checkDesktop);
   }, []);
 
   // Modo de visualización: 'reels' (feed vertical) o 'grid' (catálogo).
@@ -150,92 +148,85 @@ export function FeedView({ store, sections, actions, preview }: Props) {
     ? (gridActiveCat ?? sections[0]?.category.id)
     : (activeCategoryId || activeSlide?.categoryId || sections[0]?.category.id);
 
-  const firstIndexByCat = useMemo(() => {
-    const map = new Map<string, number>();
-    slides.forEach((s, i) => {
-      if (!map.has(s.categoryId)) map.set(s.categoryId, i);
-    });
-    return map;
-  }, [slides]);
-
   const indexById = useMemo(() => {
     const map = new Map<string, number>();
     slides.forEach((s, i) => map.set(s.product.id, i));
     return map;
   }, [slides]);
 
-  const goTo = useCallback((index: number, behavior: ScrollBehavior = 'smooth') => {
-    const root = scrollerRef.current;
-    if (!root) return;
-    const target = root.querySelector<HTMLElement>(`[data-index="${index}"]`);
-    if (target) {
-      isProgrammaticScroll.current = true;
-      root.style.scrollSnapType = 'none';
-      target.scrollIntoView({ behavior, block: 'start' });
-      setTimeout(() => {
-        if (root) {
-          root.style.scrollSnapType = 'y mandatory';
-        }
-        isProgrammaticScroll.current = false;
-      }, 700);
-    } else {
-      root.scrollTo({ top: index * root.clientHeight, behavior });
+  const restoreScrollSnapLater = useCallback((el: HTMLElement) => {
+    if (snapTimerRef.current !== null) {
+      window.clearTimeout(snapTimerRef.current);
     }
-    setActive(index);
+    snapTimerRef.current = window.setTimeout(() => {
+      el.style.scrollSnapType = 'y mandatory';
+      isProgrammaticScroll.current = false;
+      snapTimerRef.current = null;
+    }, 700);
   }, []);
 
-  const scrollToCategory = useCallback((categoryId: string) => {
-    setActiveCategoryId(categoryId);
-
-    // Centrar la píldora activa en la barra superior suavemente
-    const pillEl = chipsRef.current?.querySelector(
-      `[data-pill-id="${categoryId}"]`
-    ) as HTMLElement | null;
-    pillEl?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-
-    if (isGridActive) {
-      setGridActiveCat(categoryId);
-      const container = desktopGridScrollerRef.current;
-      const el = document.getElementById(`cat-sec-${categoryId}`);
-      if (el && container) {
-        const offset = 85;
-        const targetTop = el.offsetTop - offset;
-        container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
-      } else if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const goTo = useCallback(
+    (index: number, behavior: ScrollBehavior = 'smooth') => {
+      const root = scrollerRef.current;
+      if (!root) return;
+      const target = root.querySelector<HTMLElement>(`[data-index="${index}"]`);
+      if (target) {
+        isProgrammaticScroll.current = true;
+        root.style.scrollSnapType = 'none';
+        target.scrollIntoView({ behavior, block: 'start' });
+        restoreScrollSnapLater(root);
+      } else {
+        root.scrollTo({ top: index * root.clientHeight, behavior });
       }
-      return;
-    }
+      setActive(index);
+    },
+    [restoreScrollSnapLater]
+  );
 
-    // Buscar el primer plato de esa categoría en el Feed vertical (Reels)
-    const container = scrollerRef.current;
-    if (!container) return;
+  const scrollToCategory = useCallback(
+    (categoryId: string) => {
+      setActiveCategoryId(categoryId);
 
-    const firstSlideOfCat = container.querySelector(
-      `[data-category-id="${categoryId}"]`
-    ) as HTMLElement | null;
+      const pillEl = chipsRef.current?.querySelector(
+        `[data-pill-id="${categoryId}"]`
+      ) as HTMLElement | null;
+      pillEl?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
 
-    if (firstSlideOfCat) {
-      isProgrammaticScroll.current = true;
-      const idx = Number(firstSlideOfCat.getAttribute('data-index'));
-      if (!Number.isNaN(idx)) {
-        setActive(idx);
-      }
-
-      // CRÍTICO PARA CELULARES Y PWA:
-      // Desactivamos temporalmente el scroll-snap durante el smooth scroll
-      // para que Safari iOS y Android Chrome no cancelen ni aborten el salto.
-      container.style.scrollSnapType = 'none';
-      firstSlideOfCat.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
-      setTimeout(() => {
-        if (container) {
-          container.style.scrollSnapType = 'y mandatory';
+      if (isGridActive) {
+        setGridActiveCat(categoryId);
+        const container = desktopGridScrollerRef.current;
+        const el = document.getElementById(`cat-sec-${categoryId}`);
+        if (el && container) {
+          const offset = 85;
+          const targetTop = el.offsetTop - offset;
+          container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+        } else if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
-        isProgrammaticScroll.current = false;
-      }, 700);
-    }
-  }, [isGridActive]);
+        return;
+      }
+
+      const container = scrollerRef.current;
+      if (!container) return;
+
+      const firstSlideOfCat = container.querySelector(
+        `[data-category-id="${categoryId}"]`
+      ) as HTMLElement | null;
+
+      if (firstSlideOfCat) {
+        isProgrammaticScroll.current = true;
+        const idx = Number(firstSlideOfCat.getAttribute('data-index'));
+        if (!Number.isNaN(idx)) {
+          setActive(idx);
+        }
+
+        container.style.scrollSnapType = 'none';
+        firstSlideOfCat.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        restoreScrollSnapLater(container);
+      }
+    },
+    [isGridActive, restoreScrollSnapLater]
+  );
 
   // Teclado para navegar en PC
   useEffect(() => {
@@ -324,7 +315,7 @@ export function FeedView({ store, sections, actions, preview }: Props) {
     const url = typeof window !== 'undefined' ? `${window.location.origin}/p/${store.slug}` : '';
     const shareData = {
       title: `${p.name} · ${store.name}`,
-      text: `${p.name} - ${formatPrice(p.price)} en ${store.name}`,
+      text: `${p.name} - ${formatPrice(getEffectiveProductPrice(p))} en ${store.name}`,
       url,
     };
     if (typeof navigator !== 'undefined' && 'share' in navigator) {
@@ -353,8 +344,6 @@ export function FeedView({ store, sections, actions, preview }: Props) {
       .filter((s) => s.products.length > 0);
   }, [sections, query]);
 
-  const initial = store.name.trim().charAt(0).toUpperCase() || 'L';
-
   if (slides.length === 0) {
     return (
       <div className="flex h-full min-h-dvh flex-col items-center justify-center px-8 text-center text-white bg-neutral-950">
@@ -376,10 +365,11 @@ export function FeedView({ store, sections, actions, preview }: Props) {
       )}
       style={{ backgroundColor: bgColor }}
     >
-      {/* Barra superior de navegación (adaptativa para Celular, PWA y PC) */}
+      {/* Barra superior de navegación (contenida dentro del teléfono cuando preview=true) */}
       <header
         className={cn(
-          'fixed inset-x-0 top-0 z-30 pt-[env(safe-area-inset-top,0px)] pb-3 backdrop-blur-[2px] transition-colors duration-200',
+          'inset-x-0 top-0 z-30 pt-[env(safe-area-inset-top,0px)] pb-3 backdrop-blur-[2px] transition-colors duration-200',
+          preview ? 'absolute' : 'fixed',
           isDark
             ? 'bg-gradient-to-b from-black/95 via-black/70 to-transparent text-white'
             : 'bg-gradient-to-b from-white/95 via-white/80 to-transparent text-neutral-900 border-b border-black/5'
@@ -624,7 +614,9 @@ export function FeedView({ store, sections, actions, preview }: Props) {
                           backgroundColor: 'var(--accent)',
                         }}
                       >
-                        {formatPrice(p.price)}
+                        {p.price_variants && p.price_variants.length > 0 && Number(p.price) === 0
+                          ? `Desde ${formatPrice(getEffectiveProductPrice(p))}`
+                          : formatPrice(getEffectiveProductPrice(p))}
                       </div>
                     </div>
 
@@ -634,15 +626,24 @@ export function FeedView({ store, sections, actions, preview }: Props) {
                         <h3 className="line-clamp-2 text-[13px] font-bold leading-snug tracking-tight sm:text-sm">
                           {p.name}
                         </h3>
-                        {p.description && (
-                          <p
-                            className={cn(
-                              'mt-1 line-clamp-2 text-[11px] leading-relaxed',
-                              isDark ? 'text-neutral-400' : 'text-neutral-500'
-                            )}
-                          >
-                            {p.description}
-                          </p>
+                        {p.price_variants && p.price_variants.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {p.price_variants.map((v) => (
+                              <button
+                                key={v.label}
+                                type="button"
+                                onClick={() => actions.orderAtTable(p, v)}
+                                className={cn(
+                                  'rounded-md border px-1.5 py-0.5 text-[10px] font-bold tabular-nums transition active:scale-95',
+                                  isDark
+                                    ? 'border-white/15 bg-white/10 text-white hover:border-[var(--accent)]'
+                                    : 'border-black/10 bg-black/5 text-neutral-900 hover:border-[var(--accent)]'
+                                )}
+                              >
+                                {v.label}: {formatPrice(v.price)}
+                              </button>
+                            ))}
+                          </div>
                         )}
                       </div>
 
@@ -707,7 +708,7 @@ export function FeedView({ store, sections, actions, preview }: Props) {
         )}
       >
         {/* Ambient background blur en PC */}
-        {activeSlide?.product.photo_url && (
+        {!preview && activeSlide?.product.photo_url && (
           <div
             className="hidden md:block pointer-events-none fixed inset-0 z-0 bg-cover bg-center opacity-25 filter blur-3xl scale-125 transition-all duration-700"
             style={{ backgroundImage: `url(${activeSlide.product.photo_url})` }}
@@ -738,6 +739,7 @@ export function FeedView({ store, sections, actions, preview }: Props) {
               onShare={() => share(slide.product)}
               actions={actions}
               buttonStyle={store.button_style}
+              preview={preview}
             />
           ))}
 
@@ -804,8 +806,13 @@ export function FeedView({ store, sections, actions, preview }: Props) {
           </section>
         </div>
 
-        {/* Flechas de navegación prev/next (disponibles en Celular, PWA y PC con botones táctiles) */}
-        <div className="fixed right-3 sm:right-6 md:right-8 bottom-28 sm:bottom-28 md:bottom-10 z-20 flex flex-col gap-2">
+        {/* Flechas de navegación prev/next */}
+        <div
+          className={cn(
+            'right-3 sm:right-6 md:right-8 bottom-36 sm:bottom-32 md:bottom-10 z-20 flex flex-col gap-2',
+            preview ? 'absolute' : 'fixed'
+          )}
+        >
           <button
             type="button"
             disabled={active === 0}
@@ -830,7 +837,12 @@ export function FeedView({ store, sections, actions, preview }: Props) {
       </div>
 
       {/* Barra de progreso inferior */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 h-[3px] bg-white/10">
+      <div
+        className={cn(
+          'pointer-events-none inset-x-0 bottom-0 z-30 h-[3px] bg-white/10',
+          preview ? 'absolute' : 'fixed'
+        )}
+      >
         <div
           className="h-full bg-[var(--accent)] transition-[width] duration-300"
           style={{ width: `${((active + 1) / totalSlides) * 100}%` }}
@@ -839,7 +851,12 @@ export function FeedView({ store, sections, actions, preview }: Props) {
 
       {/* Toast emergente */}
       {toast && (
-        <div className="pointer-events-none fixed inset-x-0 top-24 z-50 flex justify-center animate-fade-in">
+        <div
+          className={cn(
+            'pointer-events-none inset-x-0 top-24 z-50 flex justify-center animate-fade-in',
+            preview ? 'absolute' : 'fixed'
+          )}
+        >
           <span className="rounded-full bg-black/90 px-4 py-2 text-[13px] font-semibold text-white shadow-xl backdrop-blur-md border border-white/10">
             {toast}
           </span>
@@ -847,10 +864,15 @@ export function FeedView({ store, sections, actions, preview }: Props) {
       )}
 
       {/* =========================================================================
-          MODAL DE BÚSQUEDA Y GRILLA (A LO ANCHO EN PC, 100% RESPONSIVE)
+          MODAL DE BÚSQUEDA Y GRILLA
          ========================================================================= */}
       {gridOpen && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-neutral-950 text-white animate-fade-in">
+        <div
+          className={cn(
+            'inset-0 z-50 flex flex-col bg-neutral-950 text-white animate-fade-in',
+            preview ? 'absolute' : 'fixed'
+          )}
+        >
           <header className="shrink-0 border-b border-white/10 bg-neutral-900/90 backdrop-blur-md px-4 py-3">
             <div className="mx-auto flex max-w-4xl items-center gap-3">
               <div className="relative flex-1">
@@ -934,7 +956,7 @@ export function FeedView({ store, sections, actions, preview }: Props) {
                               />
                             )}
                             <span className="absolute bottom-1.5 right-1.5 rounded-md bg-black/80 px-2 py-0.5 text-[11px] font-bold text-white backdrop-blur-sm">
-                              {formatPrice(p.price)}
+                              {formatPrice(getEffectiveProductPrice(p))}
                             </span>
                           </div>
                           <div className="p-2.5">
@@ -959,7 +981,12 @@ export function FeedView({ store, sections, actions, preview }: Props) {
       {/* =========================================================================
           INFORMACIÓN DEL LOCAL Y DESCARGA DE APP (PWA)
          ========================================================================= */}
-      <Sheet open={infoOpen} onClose={() => setInfoOpen(false)} forceMobile={false}>
+      <Sheet
+        open={infoOpen}
+        onClose={() => setInfoOpen(false)}
+        contained={preview}
+        forceMobile={preview}
+      >
         {store.cover_url && (
           <div className="relative -mx-6 -mt-6 mb-4 h-32 overflow-hidden rounded-t-3xl bg-neutral-900">
             <Image
@@ -1046,6 +1073,7 @@ type SlideProps = {
   onShare: () => void;
   actions: MenuActions;
   buttonStyle?: ButtonStyle;
+  preview?: boolean;
 };
 
 function FeedSlide({
@@ -1060,9 +1088,19 @@ function FeedSlide({
   onShare,
   actions,
   buttonStyle = 'accent',
+  preview = false,
 }: SlideProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [muted, setMuted] = useState(true);
+  const variants = p.price_variants ?? [];
+  const hasVariants = variants.length > 0;
+  const [selectedVariantIdx, setSelectedVariantIdx] = useState(0);
+  const activeVariant = hasVariants
+    ? variants[Math.min(selectedVariantIdx, variants.length - 1)]
+    : undefined;
+  const displayPrice = activeVariant
+    ? Number(activeVariant.price)
+    : getEffectiveProductPrice(p);
 
   // El video solo se reproduce cuando el slide está activo
   useEffect(() => {
@@ -1120,7 +1158,7 @@ function FeedSlide({
       <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/20 to-black/30 pointer-events-none" />
 
       {/* Acciones flotantes laterales */}
-      <div className="absolute bottom-52 right-3 z-20 flex flex-col items-center gap-4 text-white">
+      <div className="absolute bottom-60 right-3 z-20 flex flex-col items-center gap-4 text-white">
         <button
           type="button"
           onClick={onLike}
@@ -1139,16 +1177,47 @@ function FeedSlide({
         </button>
       </div>
 
-      {/* Info y botones del plato */}
-      <div className="absolute inset-x-0 bottom-0 z-20 px-4 pb-[max(1.75rem,env(safe-area-inset-bottom,0px))] text-white">
+      {/* Info y botones del plato (con espacio inferior reservado para que la barra flotante Filtros | Explorar no se solape en móvil) */}
+      <div
+        className={cn(
+          'absolute inset-x-0 bottom-0 z-20 px-4 text-white',
+          preview
+            ? 'pb-6'
+            : 'pb-[max(4.75rem,calc(env(safe-area-inset-bottom,0px)+4rem))]'
+        )}
+      >
         {index === 0 && (
           <p className="mb-2 flex items-center gap-1 text-[11px] font-semibold text-white/80 animate-bounce">
             <ChevronUp className="h-3.5 w-3.5" /> Deslizá hacia arriba para ver más platos
           </p>
         )}
-        <span className="inline-flex h-8 items-center rounded-full bg-[var(--accent)] px-3.5 text-[15px] font-bold tabular-nums text-[var(--accent-fg)] shadow-lg">
-          {formatPrice(p.price)}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex h-8 items-center rounded-full bg-[var(--accent)] px-3.5 text-[15px] font-bold tabular-nums text-[var(--accent-fg)] shadow-lg">
+            {formatPrice(displayPrice)}
+          </span>
+          {hasVariants && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {variants.map((v, idx) => {
+                const isSelected = idx === Math.min(selectedVariantIdx, variants.length - 1);
+                return (
+                  <button
+                    key={v.label}
+                    type="button"
+                    onClick={() => setSelectedVariantIdx(idx)}
+                    className={cn(
+                      'rounded-full border px-2.5 py-1 text-xs font-bold transition active:scale-95 backdrop-blur-md',
+                      isSelected
+                        ? 'border-white bg-white text-neutral-950 shadow-md'
+                        : 'border-white/25 bg-black/45 text-white/90 hover:bg-black/65'
+                    )}
+                  >
+                    {v.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
         <h2 className="mt-2.5 pr-14 text-[24px] sm:text-[26px] font-bold leading-tight tracking-tight drop-shadow">
           {p.name}
         </h2>
@@ -1158,10 +1227,10 @@ function FeedSlide({
           </p>
         )}
 
-        <div className="mt-4 grid grid-cols-2 gap-2.5">
+        <div className="mt-3.5 grid grid-cols-2 gap-2.5">
           <button
             type="button"
-            onClick={() => actions.orderAtTable(p)}
+            onClick={() => actions.orderAtTable(p, activeVariant)}
             className={cn(
               'btn relative h-11 text-[13px] font-bold shadow-lg transition',
               buttonStyle === 'accent'
@@ -1171,7 +1240,8 @@ function FeedSlide({
                 : 'bg-white text-black hover:bg-white/90'
             )}
           >
-            <HandPlatter className="h-4 w-4" /> Pedir en mesa
+            <HandPlatter className="h-4 w-4" />
+            <span>{activeVariant ? `+ ${activeVariant.label}` : 'Pedir en mesa'}</span>
             {qty > 0 && (
               <span
                 key={qty}
@@ -1183,7 +1253,7 @@ function FeedSlide({
           </button>
           <button
             type="button"
-            onClick={() => actions.orderOneByWhatsApp(p)}
+            onClick={() => actions.orderOneByWhatsApp(p, activeVariant)}
             className="btn h-11 bg-whatsapp text-[13px] font-bold text-white hover:brightness-95 shadow-lg"
           >
             <WhatsAppIcon /> Por WhatsApp

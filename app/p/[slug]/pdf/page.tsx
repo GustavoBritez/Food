@@ -23,13 +23,12 @@ type Params = {
   };
 };
 
-export const dynamic = 'force-dynamic';
-export const revalidate = 0;
+export const revalidate = 60;
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const clean = params.slug.trim().toLowerCase();
   return {
-    title: `Carta y Folleto Imprimible · ${clean} · Carta App`,
+    title: `Carta y Folleto Imprimible · ${clean}`,
     description: `Folleto digital y carta en formato PDF imprimible de ${clean} para reparto y promociones.`,
   };
 }
@@ -64,7 +63,7 @@ export default async function StorePdfPage({ params }: Params) {
   const { data: store, error: storeErr } = await supabase
     .from('stores')
     .select(
-      'id, name, slug, whatsapp, logo_url, cover_url, tagline, accent_color, layout, theme, bg_color, button_style, theme_config, subscription_status, current_period_end, parent_store_id'
+      'id, name, slug, whatsapp, logo_url, cover_url, tagline, accent_color, layout, theme, bg_color, button_style, theme_config, subscription_status, plan_type, current_period_end, parent_store_id'
     )
     .eq('slug', clean)
     .maybeSingle();
@@ -74,12 +73,15 @@ export default async function StorePdfPage({ params }: Params) {
   }
 
   // 2. Regla Freemium: el 1er negocio siempre tiene acceso a su PDF; sucursales requieren plan pago vigente en casa matriz
-  let parentStore: Pick<Store, 'id' | 'parent_store_id' | 'subscription_status' | 'current_period_end'> | null = null;
+  let parentStore: Pick<
+    Store,
+    'id' | 'parent_store_id' | 'subscription_status' | 'plan_type' | 'current_period_end'
+  > | null = null;
 
   if (store.parent_store_id) {
     const { data: parentData } = await supabase
       .from('stores')
-      .select('id, parent_store_id, subscription_status, current_period_end')
+      .select('id, parent_store_id, subscription_status, plan_type, current_period_end')
       .eq('id', store.parent_store_id)
       .maybeSingle();
     parentStore = parentData ?? null;

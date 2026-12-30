@@ -60,7 +60,7 @@ alter table public.stores drop constraint if exists stores_slug_not_reserved;
 alter table public.stores add constraint stores_slug_not_reserved
   check (slug not in (
     'demo', 'demo-truck', 'admin', 'login', 'api', 'auth', 'p',
-    'menu-principal', 'explorar', 'promos', 'mapa', 'que-hacemos', 'gestionar'
+    'menu-principal', 'explorar', 'promos', 'mapa', 'que-hacemos', 'gestionar', 'marketing'
   ));
 
 -- Permitir múltiples renovaciones sin colisión si mp_payment_id se reasigna (auditoría real vive en billing_payments)
@@ -104,7 +104,8 @@ as $$
         (
           p.subscription_status = 'active'
           and p.plan_type in ('monthly', 'yearly')
-          and (p.current_period_end is null or p.current_period_end > now())
+          and p.current_period_end is not null
+          and p.current_period_end > now()
         )
       )
   );
@@ -217,7 +218,7 @@ begin
      where parent_store_id = NEW.parent_store_id;
 
     if current_count >= (2 + parent_extra) then
-      raise exception 'Límite de negocios alcanzado (% de % adicionales). Adquirí un cupo extra ($25.000 ARS) para continuar.', current_count, (2 + parent_extra);
+      raise exception 'Límite de negocios alcanzado (% de % adicionales). Adquirí un cupo extra desde Facturación para continuar.', current_count, (2 + parent_extra);
     end if;
   end if;
   return NEW;
@@ -236,7 +237,7 @@ grant select (
 -- 3. LIBRO MAYOR DE PAGOS MERCADO PAGO + TRANSACCIONES ATÓMICAS (ACID)
 create table if not exists public.billing_payments (
   payment_id          text primary key,
-  store_id            uuid not null references public.stores(id) on delete cascade,
+  store_id            uuid references public.stores(id) on delete set null,
   plan_type           text not null check (plan_type in ('monthly', 'yearly', 'extra_branch')),
   status              text not null check (status in ('approved', 'refunded', 'charged_back')),
   amount              numeric(12, 2) not null check (amount >= 0),
@@ -246,6 +247,23 @@ create table if not exists public.billing_payments (
   processed_at        timestamptz not null default now(),
   revoked_at          timestamptz
 );
+
+alter table public.billing_payments alter column store_id drop not null;
+alter table public.billing_payments drop constraint if exists billing_payments_store_id_fkey;
+alter table public.billing_payments
+  add constraint billing_payments_store_id_fkey
+  foreign key (store_id) references public.stores(id) on delete set null;
+
+drop policy if exists "stores: baja del dueño" on public.stores;
+create policy "stores: baja del dueño" on public.stores
+  for delete to authenticated
+  using (
+    created_by = (select auth.uid())
+    and (
+      parent_store_id is not null
+      or (coalesce(plan_type, 'free') = 'free' and trial_end is null)
+    )
+  );
 
 create index if not exists billing_payments_store_id_idx on public.billing_payments (store_id, processed_at desc);
 
@@ -365,6 +383,8 @@ as $$
 declare
   v_store public.stores%rowtype;
   v_event_key text := 'mp-payment-' || p_payment_id || '-' || p_reason;
+  v_days int;
+  v_next_end timestamptz;
 begin
   select * into v_store
     from public.stores
@@ -392,13 +412,20 @@ begin
        set extra_branches_purchased = greatest(0, coalesce(extra_branches_purchased, 0) - 1)
      where id = p_store_id;
   else
-    -- En Freemium el 1er negocio vuelve a plan 'free' activo; las sucursales adicionales se pausan automáticamente
-    update public.stores
-       set subscription_status = 'active',
-           plan_type = 'free',
-           current_period_end = null
-     where id = p_store_id
-       and (mp_payment_id = p_payment_id or mp_payment_id is null);
+    v_days := case when p_plan = 'yearly' then 365 else 30 end;
+    if v_store.current_period_end is not null and (v_store.current_period_end - make_interval(days => v_days)) > now() then
+      v_next_end := v_store.current_period_end - make_interval(days => v_days);
+      update public.stores
+         set current_period_end = v_next_end
+       where id = p_store_id;
+    else
+      -- En Freemium el 1er negocio vuelve a plan 'free' activo; las sucursales adicionales se pausan automáticamente
+      update public.stores
+         set subscription_status = 'active',
+             plan_type = 'free',
+             current_period_end = null
+       where id = p_store_id;
+    end if;
   end if;
 
   return jsonb_build_object('revoked', true, 'slug', v_store.slug);

@@ -1,6 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import {
   Check,
@@ -14,6 +15,7 @@ import {
   QrCode,
   Settings,
   Smartphone,
+  TrendingUp,
   UtensilsCrossed,
 } from 'lucide-react';
 import { Logo } from '@/components/Logo';
@@ -55,8 +57,9 @@ const ProductModal = dynamic(() => import('./ProductModal').then((m) => m.Produc
   ssr: false,
 });
 import { getStoreAllowance } from '@/lib/billing/entitlements';
+import type { BillingPricingSnapshot } from '@/lib/billing/plans';
 import type { ExpiredSubscriptionNotice } from '@/lib/billing/syncExpiration';
-import { removeImageByUrl } from '@/lib/storage';
+import { cleanupUnusedMediaClient } from '@/lib/storage';
 import { createClient } from '@/lib/supabase/client';
 import type { Category, CategoryDisplayMode, Product, Store } from '@/lib/types';
 import { cn, menuUrl } from '@/lib/utils';
@@ -69,7 +72,9 @@ type Props = {
   userId: string;
   userEmail?: string;
   isSuperAdmin?: boolean;
+  canAccessMarketing?: boolean;
   expiredNotice?: ExpiredSubscriptionNotice | null;
+  pricing: BillingPricingSnapshot;
 };
 
 export function AdminDashboard({
@@ -79,7 +84,9 @@ export function AdminDashboard({
   initialProducts,
   userId,
   isSuperAdmin = false,
+  canAccessMarketing = false,
   expiredNotice = null,
+  pricing,
 }: Props) {
   const [stores, setStores] = useState<Store[]>(
     initialStores && initialStores.length > 0 ? initialStores : [initialStore]
@@ -135,6 +142,16 @@ export function AdminDashboard({
       window.history.replaceState({}, '', '/admin');
     }
   }, []);
+
+  useEffect(() => {
+    if (expiredNotice?.needsRevalidate && !isDemo) {
+      fetch('/api/revalidate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      }).catch(() => undefined);
+    }
+  }, [expiredNotice?.needsRevalidate, isDemo]);
 
   useEffect(() => {
     if (!toastMsg) return;
@@ -305,12 +322,10 @@ export function AdminDashboard({
     const { error } = await supabase.from('categories').delete().eq('id', catId);
     if (error) return;
 
-    prodsInCat.forEach((p) => {
-      if (p.photo_url) removeImageByUrl(supabase, p.photo_url);
-      if (p.video_url) removeImageByUrl(supabase, p.video_url);
-    });
+    const mediaToClean = prodsInCat.flatMap((p) => [p.photo_url, p.video_url]);
     setCategories((prev) => prev.filter((c) => c.id !== catId));
     setProducts((prev) => prev.filter((p) => p.category_id !== catId));
+    cleanupUnusedMediaClient(mediaToClean);
     triggerRevalidate();
   }
 
@@ -356,11 +371,15 @@ export function AdminDashboard({
         .select()
         .single();
       if (error) throw error;
+      const replacedMedia: Array<string | null | undefined> = [];
       if (oldProd?.photo_url && oldProd.photo_url !== data.photo_url) {
-        removeImageByUrl(supabase, oldProd.photo_url);
+        replacedMedia.push(oldProd.photo_url);
       }
       if (oldProd?.video_url && oldProd.video_url !== data.video_url) {
-        removeImageByUrl(supabase, oldProd.video_url);
+        replacedMedia.push(oldProd.video_url);
+      }
+      if (replacedMedia.length > 0) {
+        cleanupUnusedMediaClient(replacedMedia);
       }
       setProducts((prev) =>
         prev
@@ -424,9 +443,8 @@ export function AdminDashboard({
     const prod = products.find((p) => p.id === prodId);
     const { error } = await supabase.from('products').delete().eq('id', prodId);
     if (error) return;
-    if (prod?.photo_url) removeImageByUrl(supabase, prod.photo_url);
-    if (prod?.video_url) removeImageByUrl(supabase, prod.video_url);
     setProducts((prev) => prev.filter((p) => p.id !== prodId));
+    cleanupUnusedMediaClient([prod?.photo_url, prod?.video_url]);
     triggerRevalidate();
   }
 
@@ -468,6 +486,17 @@ export function AdminDashboard({
           </div>
 
           <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+            {(isSuperAdmin || canAccessMarketing) && (
+              <Link
+                href="/marketing"
+                className="btn h-8 rounded-full bg-violet-600/10 px-3 text-xs font-bold text-violet-800 ring-1 ring-violet-600/20 hover:bg-violet-600/15"
+                title="Panel de Marketing, Atribución y CRM"
+              >
+                <TrendingUp className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Marketing</span>
+              </Link>
+            )}
+
             <button
               type="button"
               onClick={() => setQrOpen(true)}
@@ -625,7 +654,7 @@ export function AdminDashboard({
                   {allowance.requiresBasePlanUpgrade
                     ? '+ Sumar otro negocio'
                     : !allowance.hasAvailableBranchSlot
-                    ? '+ Cupo extra ($25.000)'
+                    ? `+ Cupo extra (USD ${pricing.plans.extra_branch.usd} · ~$${pricing.plans.extra_branch.formattedArs})`
                     : `+ Nuevo negocio (${branches.length + 1}/${allowance.maxTotalStores})`}
                 </option>
               </select>
@@ -660,6 +689,7 @@ export function AdminDashboard({
           store={mainStore}
           branchesCount={branches.length}
           expiredNotice={expiredNotice}
+          pricing={pricing}
         />
 
         {activeTab === 'manage' && isSuperAdmin ? (
@@ -787,6 +817,7 @@ export function AdminDashboard({
           userId={userId}
           onCreated={handleBranchCreated}
           onExtraSlotPurchased={(updatedStore) => handleStoreUpdated(updatedStore)}
+          pricing={pricing}
         />
       )}
 

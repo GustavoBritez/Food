@@ -1,14 +1,21 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
-import { DEMO_CATEGORIES, DEMO_PRODUCTS, DEMO_STORE } from '@/lib/demo';
 import { isSuperAdminUser } from '@/lib/auth/admin';
+import { isMarketingUser } from '@/lib/auth/marketing';
+import { getServerPricingSnapshot } from '@/lib/billing/mep';
 import { syncExpiredStoreSubscription } from '@/lib/billing/syncExpiration';
+import {
+  DEMO_BRANCH_STORE,
+  DEMO_CATEGORIES,
+  DEMO_PRODUCTS,
+  DEMO_STORE,
+} from '@/lib/demo';
 import { createClient } from '@/lib/supabase/server';
-import { AdminClientWrapper } from './AdminClientWrapper';
 import type { Category, Product, Store } from '@/lib/types';
+import { AdminClientWrapper } from './AdminClientWrapper';
 
 export const metadata: Metadata = {
-  title: 'Panel de Administración · Carta App',
+  title: 'Panel de Administración',
   robots: { index: false },
 };
 
@@ -17,88 +24,50 @@ export const dynamic = 'force-dynamic';
 type Props = { searchParams?: Record<string, string | string[] | undefined> };
 
 export default async function AdminPage({ searchParams }: Props) {
-  // Modo demo para explorar el panel del dueño sin necesidad de login previo
   const isDemo = searchParams?.demo === 'true' || searchParams?.demo === '1';
-  if (isDemo) {
-    const demoStore: Store = {
-      id: 'demo-store',
-      name: 'Restaurante de Prueba',
-      slug: 'demo',
-      whatsapp: '5491128989237',
-      logo_url: null,
-      cover_url: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1200&q=80',
-      created_by: 'demo-user',
-      tagline: 'Cocina casera, burgers y tragos · Demo de Carta App',
-      accent_color: '#22c55e',
-      layout: 'feed',
-      theme: 'dark',
-      bg_color: '#0a0a0a',
-      button_style: 'accent',
-      theme_config: {
-        presetId: 'urban_reels',
-        fontPair: 'modern',
-        bgPattern: 'none',
-        priceFormat: 'badge',
-        showNetPrice: false,
-        showWatermark: false,
-      },
-      plan_type: 'monthly',
-      subscription_status: 'active',
-    };
 
-    const demoTruckStore: Store = {
-      id: 'demo-truck',
-      parent_store_id: 'demo-store',
-      name: 'Food Truck Plaza',
-      slug: 'demo-truck',
-      whatsapp: '5491128989237',
-      logo_url: null,
-      cover_url: 'https://images.unsplash.com/photo-1565123409695-7b5ef63a2efb?auto=format&fit=crop&w=1200&q=80',
+  if (isDemo) {
+    const pricing = await getServerPricingSnapshot();
+    const demoMainStore: Store = {
+      ...DEMO_STORE,
       created_by: 'demo-user',
-      tagline: 'Punto móvil · Burgers y Cervezas al paso',
-      accent_color: '#f97316',
-      layout: 'feed',
-      theme: 'dark',
-      bg_color: '#0a0a0a',
-      button_style: 'accent',
-      theme_config: {
-        presetId: 'urban_bar',
-        fontPair: 'modern',
-        bgPattern: 'none',
-        priceFormat: 'badge',
-        showNetPrice: false,
-        showWatermark: false,
-      },
-      plan_type: 'monthly',
-      subscription_status: 'active',
+    };
+    const demoTruckStore: Store = {
+      ...DEMO_BRANCH_STORE,
+      created_by: 'demo-user',
     };
 
     return (
       <AdminClientWrapper
-        initialStore={demoStore}
-        initialStores={[demoStore, demoTruckStore]}
+        initialStore={demoMainStore}
+        initialStores={[demoMainStore, demoTruckStore]}
         initialCategories={DEMO_CATEGORIES}
         initialProducts={DEMO_PRODUCTS}
         userId="demo-user"
-        userEmail="demo@cartaapp.com"
+        userEmail="demo@cartaapp.com.ar"
         isSuperAdmin={false}
+        canAccessMarketing={false}
+        pricing={pricing}
       />
     );
   }
 
   const supabase = createClient();
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const [
+    {
+      data: { user },
+    },
+    pricing,
+  ] = await Promise.all([supabase.auth.getUser(), getServerPricingSnapshot()]);
 
   if (!user) {
     redirect('/login?next=/admin');
   }
 
   const isSuperAdmin = isSuperAdminUser(user);
+  const canAccessMarketing = isMarketingUser(user);
 
-  // 1. Buscar todos los locales del dueño (local principal + sucursales/food trucks)
   const { data: storesData } = await supabase
     .from('stores')
     .select('*')
@@ -108,7 +77,6 @@ export default async function AdminPage({ searchParams }: Props) {
   const stores = (storesData ?? []) as Store[];
   const rawMainStore = stores.find((s) => !s.parent_store_id) || stores[0] || null;
 
-  // Ejecutar sincronización de expiración y lectura de catálogo EN PARALELO (cero waterfall)
   const [{ store: syncedMainStore, expiredNotice }, catsRes, prodsRes] = await Promise.all([
     syncExpiredStoreSubscription(rawMainStore),
     rawMainStore
@@ -148,7 +116,9 @@ export default async function AdminPage({ searchParams }: Props) {
       userId={user.id}
       userEmail={user.email ?? undefined}
       isSuperAdmin={isSuperAdmin}
+      canAccessMarketing={canAccessMarketing}
       expiredNotice={expiredNotice}
+      pricing={pricing}
     />
   );
 }

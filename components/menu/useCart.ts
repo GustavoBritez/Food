@@ -17,31 +17,42 @@ function sanitize(raw: unknown): CartItems {
   return out;
 }
 
-/** Carrito persistido en localStorage. storageKey = null -> solo en memoria (vista previa del admin) */
+/**
+ * Carrito persistido en localStorage.
+ * `hydratedKey` garantiza que si `storageKey` cambia sin desmontar el componente,
+ * jamás se sobrescriba el carrito del nuevo local con los ítems del local anterior.
+ */
 export function useCart(storageKey: string | null) {
   const [items, setItems] = useState<CartItems>({});
-  const [hydrated, setHydrated] = useState(false);
+  const [hydratedKey, setHydratedKey] = useState<string | null>(null);
 
   useEffect(() => {
-    if (storageKey) {
-      try {
-        setItems(sanitize(JSON.parse(localStorage.getItem(storageKey) ?? '{}')));
-      } catch {
-        /* localStorage bloqueado o JSON roto: arrancamos vacío */
-      }
+    if (!storageKey) {
+      setItems({});
+      setHydratedKey(null);
+      return;
     }
-    setHydrated(true);
+
+    try {
+      setItems(sanitize(JSON.parse(localStorage.getItem(storageKey) ?? '{}')));
+    } catch {
+      setItems({});
+    }
+    setHydratedKey(storageKey);
   }, [storageKey]);
 
   useEffect(() => {
-    if (!storageKey || !hydrated) return;
+    if (!storageKey || hydratedKey !== storageKey) return;
     try {
-      if (Object.keys(items).length) localStorage.setItem(storageKey, JSON.stringify(items));
-      else localStorage.removeItem(storageKey);
+      if (Object.keys(items).length) {
+        localStorage.setItem(storageKey, JSON.stringify(items));
+      } else {
+        localStorage.removeItem(storageKey);
+      }
     } catch {
       /* modo incógnito sin storage */
     }
-  }, [items, hydrated, storageKey]);
+  }, [items, hydratedKey, storageKey]);
 
   const add = useCallback((id: string, delta = 1) => {
     setItems((prev) => {

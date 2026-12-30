@@ -3,7 +3,7 @@
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import Link from 'next/link';
-import { memo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -43,7 +43,34 @@ export const FeedPostCard = memo(function FeedPostCard({
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+    timeZone: 'America/Argentina/Buenos_Aires',
   }).format(new Date(post.created_at));
+
+  useEffect(() => {
+    if (lightboxIdx === null || typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLightboxIdx(null);
+      } else if (e.key === 'ArrowLeft' && images.length > 1) {
+        setLightboxIdx((prev) =>
+          prev === null ? null : (prev - 1 + images.length) % images.length
+        );
+      } else if (e.key === 'ArrowRight' && images.length > 1) {
+        setLightboxIdx((prev) =>
+          prev === null ? null : (prev + 1) % images.length
+        );
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [lightboxIdx, images.length]);
 
   const displayAuthor = post.store_name || post.author_label || 'Carta App';
 
@@ -242,18 +269,29 @@ export function WhatWeDoFeed({
   stores?: ComposerStoreOption[];
 }) {
   const [posts, setPosts] = useState<AdminFeedPost[]>(initialPosts);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   async function handleDelete(id: string) {
     if (!isAdmin) return;
+    if (!confirm('¿Eliminar esta publicación de ¿Qué hacemos??')) return;
+    setDeleteError(null);
     if (id.startsWith('demo-')) {
       setPosts((prev) => prev.filter((p) => p.id !== id));
       return;
     }
-    const res = await fetch(`/api/feed-posts?id=${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
-    if (res.ok) {
+    try {
+      const res = await fetch(`/api/feed-posts?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'No se pudo eliminar la publicación.');
+      }
       setPosts((prev) => prev.filter((p) => p.id !== id));
+    } catch (err: unknown) {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Error al eliminar la publicación.'
+      );
     }
   }
 
@@ -265,8 +303,11 @@ export function WhatWeDoFeed({
             <PublicDrawer variant="light" />
             <Logo />
           </div>
-          <Link href="/login" className="btn-ghost text-xs font-semibold">
-            {isAdmin ? 'Panel Admin' : 'Ingresar'}
+          <Link
+            href={isAdmin ? '/admin' : '/menu-principal'}
+            className="btn-ghost text-xs font-semibold"
+          >
+            {isAdmin ? 'Panel Admin' : 'Explorar'}
           </Link>
         </div>
       </header>
@@ -278,6 +319,12 @@ export function WhatWeDoFeed({
           </h1>
           <p className="mt-1 text-sm text-muted">Novedades y locales destacados.</p>
         </div>
+
+        {deleteError && (
+          <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-800">
+            {deleteError}
+          </div>
+        )}
 
         {isAdmin && userId && (
           <AdminFeedComposer

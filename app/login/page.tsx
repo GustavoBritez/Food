@@ -4,7 +4,7 @@ import { Logo } from '@/components/Logo';
 import { LoginForm } from './LoginForm';
 
 export const metadata: Metadata = {
-  title: 'Ingresar · Carta App',
+  title: 'Ingresar',
   robots: { index: false },
 };
 

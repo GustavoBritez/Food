@@ -29,14 +29,23 @@ type StoreSummary = {
   created_by?: string | null;
 };
 
-function sanitizeImageUrls(raw: unknown): { ok: true; urls: string[] } | { ok: false; error: string } {
+function sanitizeImageUrls(
+  raw: unknown,
+  maxImages = 3
+): { ok: true; urls: string[] } | { ok: false; error: string } {
   const list = Array.isArray(raw) ? raw : [];
   const urls = list
     .map((u) => (typeof u === 'string' ? u.trim() : ''))
     .filter(Boolean);
 
-  if (urls.length < 1 || urls.length > 3) {
-    return { ok: false, error: 'Subí entre 1 y 3 imágenes para la solicitud.' };
+  if (urls.length < 1 || urls.length > maxImages) {
+    return {
+      ok: false,
+      error:
+        maxImages === 1
+          ? 'Para Explorar debés subir 1 única imagen principal.'
+          : `Subí entre 1 y ${maxImages} imágenes para la solicitud.`,
+    };
   }
 
   for (const url of urls) {
@@ -204,7 +213,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'El precio promocional es inválido.' }, { status: 400 });
     }
 
-    const imgCheck = sanitizeImageUrls(body.image_urls);
+    const maxImages = targetFeed === 'explorar' ? 1 : 3;
+    const imgCheck = sanitizeImageUrls(body.image_urls, maxImages);
     if (!imgCheck.ok) {
       return NextResponse.json({ error: imgCheck.error }, { status: 400 });
     }
@@ -348,6 +358,12 @@ export async function PATCH(req: Request) {
 
       if (rejErr) throw rejErr;
 
+      // Al ya no estar en status = 'pending', liberamos de Storage las fotos no usadas en ningún otro lado
+      await safelyRemoveUnusedStoragePaths(admin, [
+        ...(Array.isArray(existing.storage_paths) ? existing.storage_paths : []),
+        ...(Array.isArray(existing.image_urls) ? existing.image_urls : []),
+      ]);
+
       return NextResponse.json({
         request: {
           ...(rejected as PublicationRequest),
@@ -408,7 +424,8 @@ export async function PATCH(req: Request) {
     }
 
     const imgCheck = sanitizeImageUrls(
-      body.image_urls !== undefined ? body.image_urls : existing.image_urls
+      body.image_urls !== undefined ? body.image_urls : existing.image_urls,
+      3
     );
     if (!imgCheck.ok) {
       return NextResponse.json({ error: imgCheck.error }, { status: 400 });
@@ -433,74 +450,113 @@ export async function PATCH(req: Request) {
       );
     }
 
+    // 0. Reserva atómica del ticket antes de insertar publicaciones para evitar duplicados ante doble clic
+    const reviewedAtIso = new Date().toISOString();
+    let claimQuery = admin
+      .from('publication_requests')
+      .update({
+        status: 'approved',
+        reviewed_at: reviewedAtIso,
+        reviewed_by: auth.user.id,
+      })
+      .eq('id', id);
+
+    if (!body.republish) {
+      claimQuery = claimQuery.neq('status', 'approved');
+    }
+
+    const { data: claimed } = await claimQuery.select('id').maybeSingle();
+    if (!claimed) {
+      return NextResponse.json(
+        { error: 'Este ticket ya fue aprobado y publicado.' },
+        { status: 409 }
+      );
+    }
+
     let createdPromo: PromoPost | null = null;
     let createdFeedPost: AdminFeedPost | null = null;
 
-    // 1. Publicar en Explorar (/menu-principal)
-    if (targetFeed === 'explorar' || targetFeed === 'ambos') {
-      const primaryImage = imgCheck.urls[0];
-      const expiresAt = new Date(Date.now() + durationDays * 86_400_000).toISOString();
+    try {
+      // 1. Publicar en Explorar (/menu-principal)
+      if (targetFeed === 'explorar' || targetFeed === 'ambos') {
+        const primaryImage = imgCheck.urls[0];
+        const expiresAt = new Date(Date.now() + durationDays * 86_400_000).toISOString();
 
-      const { data: promoRow, error: promoErr } = await admin
-        .from('promo_posts')
-        .insert({
-          store_id: store.id,
-          store_name: store.name,
-          store_slug: store.slug,
-          store_whatsapp: validWhatsapp!,
-          store_logo_url: store.logo_url,
-          image_url: primaryImage,
-          storage_path: extractStoragePathFromUrl(primaryImage),
-          caption: finalCaption.slice(0, 500),
-          promo_price: finalPrice,
-          badge_text: finalBadge,
-          is_pinned: isPinned,
-          is_active: true,
-          sort_order: 0,
-          expires_at: expiresAt,
+        const { data: promoRow, error: promoErr } = await admin
+          .from('promo_posts')
+          .insert({
+            store_id: store.id,
+            store_name: store.name,
+            store_slug: store.slug,
+            store_whatsapp: validWhatsapp!,
+            store_logo_url: store.logo_url,
+            image_url: primaryImage,
+            storage_path: extractStoragePathFromUrl(primaryImage),
+            caption: finalCaption.slice(0, 500),
+            promo_price: finalPrice,
+            badge_text: finalBadge,
+            is_pinned: isPinned,
+            is_active: true,
+            sort_order: 0,
+            expires_at: expiresAt,
+          })
+          .select('*')
+          .single();
+
+        if (promoErr) throw promoErr;
+        createdPromo = promoRow as PromoPost;
+      }
+
+      // 2. Publicar en ¿Qué hacemos? (/que-hacemos) con hasta 3 fotos y local asociado
+      if (targetFeed === 'que_hacemos' || targetFeed === 'ambos') {
+        const storagePaths = imgCheck.urls
+          .map((u) => extractStoragePathFromUrl(u))
+          .filter((p): p is string => Boolean(p));
+
+        const { data: feedRow, error: feedErr } = await admin
+          .from('admin_feed_posts')
+          .insert({
+            title: finalTitle,
+            content: finalCaption,
+            image_urls: imgCheck.urls,
+            storage_paths: storagePaths,
+            author_label: String(store.name || 'Carta App').slice(0, 60),
+            store_id: store.id,
+            store_name: String(store.name || '').slice(0, 80) || null,
+            store_slug: store.slug ? String(store.slug).slice(0, 60) : null,
+            store_whatsapp: validWhatsapp,
+            store_logo_url: store.logo_url,
+            cta_label: ctaLabel,
+            badge_text: finalBadge,
+            promo_price: finalPrice,
+            is_pinned: isPinned,
+            is_active: true,
+            sort_order: 0,
+            created_by: auth.user.id,
+          })
+          .select('*')
+          .single();
+
+        if (feedErr) throw feedErr;
+        createdFeedPost = feedRow as AdminFeedPost;
+      }
+    } catch (publishErr) {
+      // Revertir reserva si alguno de los inserts falla para mantener consistencia transaccional
+      if (createdPromo?.id) {
+        await admin.from('promo_posts').delete().eq('id', createdPromo.id);
+      }
+      await admin
+        .from('publication_requests')
+        .update({
+          status: existing.status,
+          reviewed_at: existing.reviewed_at,
+          reviewed_by: existing.reviewed_by,
         })
-        .select('*')
-        .single();
-
-      if (promoErr) throw promoErr;
-      createdPromo = promoRow as PromoPost;
+        .eq('id', id);
+      throw publishErr;
     }
 
-    // 2. Publicar en ¿Qué hacemos? (/que-hacemos) con hasta 3 fotos y local asociado
-    if (targetFeed === 'que_hacemos' || targetFeed === 'ambos') {
-      const storagePaths = imgCheck.urls
-        .map((u) => extractStoragePathFromUrl(u))
-        .filter((p): p is string => Boolean(p));
-
-      const { data: feedRow, error: feedErr } = await admin
-        .from('admin_feed_posts')
-        .insert({
-          title: finalTitle,
-          content: finalCaption,
-          image_urls: imgCheck.urls,
-          storage_paths: storagePaths,
-          author_label: String(store.name || 'Carta App').slice(0, 60),
-          store_id: store.id,
-          store_name: String(store.name || '').slice(0, 80) || null,
-          store_slug: store.slug ? String(store.slug).slice(0, 60) : null,
-          store_whatsapp: validWhatsapp,
-          store_logo_url: store.logo_url,
-          cta_label: ctaLabel,
-          badge_text: finalBadge,
-          promo_price: finalPrice,
-          is_pinned: isPinned,
-          is_active: true,
-          sort_order: 0,
-          created_by: auth.user.id,
-        })
-        .select('*')
-        .single();
-
-      if (feedErr) throw feedErr;
-      createdFeedPost = feedRow as AdminFeedPost;
-    }
-
-    // 3. Marcar ticket como aprobado y vincular publicaciones creadas
+    // 3. Vincular publicaciones creadas y metadatos finales del ticket aprobado
     const { data: updatedReq, error: updErr } = await admin
       .from('publication_requests')
       .update({
@@ -512,7 +568,7 @@ export async function PATCH(req: Request) {
         badge_text: finalBadge,
         promo_price: finalPrice,
         admin_notes: adminNotes,
-        reviewed_at: new Date().toISOString(),
+        reviewed_at: reviewedAtIso,
         reviewed_by: auth.user.id,
         published_promo_id: createdPromo?.id ?? existing.published_promo_id ?? null,
         published_feed_id: createdFeedPost?.id ?? existing.published_feed_id ?? null,

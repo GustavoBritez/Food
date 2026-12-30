@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { recordServerMarketingConversion } from '@/lib/marketing/serverTrack';
 import {
   applyApprovedPaymentAtomically,
   getPaymentDetails,
@@ -15,7 +16,6 @@ export async function POST(req: Request) {
   try {
     const url = new URL(req.url);
 
-    // Mercado Pago firma específicamente el parámetro data.id de la URL (cuando existe)
     const urlDataId = url.searchParams.get('data.id') || url.searchParams.get('id') || '';
     let topic = url.searchParams.get('type') || url.searchParams.get('topic') || '';
 
@@ -51,7 +51,6 @@ export async function POST(req: Request) {
     // 2. Consultar fuente de verdad en servidores de Mercado Pago
     const payment = await getPaymentDetails(resourceId);
     if (!payment) {
-      // Devuelve 200 si el pago no existe (ej. test de simulación del dashboard de MP con ID ficticio 123456)
       return NextResponse.json({ received: true, ignored: 'payment_not_found' }, { status: 200 });
     }
 
@@ -64,7 +63,7 @@ export async function POST(req: Request) {
     const paymentIdStr = String(payment.id);
     const admin = createAdminClient();
 
-    // 3. Pago aprobado -> acreditación atómica
+    // 3. Pago aprobado -> acreditación atómica + atribución server-side verificada
     if (paymentStatus === 'approved') {
       const integrity = validatePaymentFinancialIntegrity(payment, parsedRef.plan);
       if (!integrity.valid) {
@@ -85,6 +84,15 @@ export async function POST(req: Request) {
         externalReference: parsedRef.externalReference,
       });
 
+      if (result.applied) {
+        await recordServerMarketingConversion(admin, {
+          eventName: 'subscription_paid',
+          storeId: parsedRef.storeId,
+          valueUsd: integrity.usdValue,
+          distinctSeed: paymentIdStr,
+        });
+      }
+
       return NextResponse.json(
         {
           received: true,
@@ -96,7 +104,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // 4. Reembolso o contracargo -> revocación atómica (vuelve 1er negocio a Freemium)
+    // 4. Reembolso o contracargo -> revocación atómica
     if (paymentStatus === 'refunded' || paymentStatus === 'charged_back') {
       const result = await revokePaymentAtomically(admin, {
         paymentId: paymentIdStr,

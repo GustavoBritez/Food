@@ -1,11 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { revalidateStoreAndBranches } from '@/lib/mercadopago';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { PlanType, Store } from '@/lib/types';
 
 export type ExpiredSubscriptionNotice = {
   previousPlan: PlanType;
   expiredAt: string;
+  needsRevalidate?: boolean;
 };
 
 /**
@@ -21,7 +21,6 @@ export function isSubscriptionOverdue(
   const endMs = new Date(store.current_period_end).getTime();
   if (!Number.isFinite(endMs) || endMs > nowMs) return false;
 
-  // Si tenía plan mensual, anual o trial y la fecha ya pasó sin nuevo pago acreditado, caducó
   return (
     store.plan_type === 'monthly' ||
     store.plan_type === 'yearly' ||
@@ -32,18 +31,23 @@ export function isSubscriptionOverdue(
 
 /**
  * Da de baja automáticamente en PostgreSQL cualquier suscripción paga o trial vencida que no haya sido renovada,
- * pasando el 1er negocio al Plan Free (y pausando automáticamente las sucursales adicionales).
+ * pasando el 1er negocio al Plan Free (y conservando `last_paid_period_end` + `last_paid_plan` para alertas CRM).
+ *
+ * IMPORTANTE (Next.js 14): NO llama a `revalidatePath` durante el render del Server Component.
+ * Devuelve `needsRevalidate: true` para que el cliente o un Route Handler dispare `POST /api/revalidate`.
  */
 export async function syncExpiredStoreSubscription(
   mainStore: Store | null
 ): Promise<{ store: Store | null; expiredNotice: ExpiredSubscriptionNotice | null }> {
   if (!mainStore) return { store: null, expiredNotice: null };
 
-  // 1. Caso: Suscripción paga (Mensual / Anual) o Trial cuya fecha ya venció -> Baja automática a Free
   if (isSubscriptionOverdue(mainStore)) {
+    const previousPlan = (mainStore.plan_type as PlanType) || 'monthly';
+    const expiredAt = mainStore.current_period_end!;
     const expiredNotice: ExpiredSubscriptionNotice = {
-      previousPlan: (mainStore.plan_type as PlanType) || 'monthly',
-      expiredAt: mainStore.current_period_end!,
+      previousPlan,
+      expiredAt,
+      needsRevalidate: true,
     };
 
     try {
@@ -51,6 +55,11 @@ export async function syncExpiredStoreSubscription(
       const { data: downgraded } = await admin
         .from('stores')
         .update({
+          last_paid_period_end: expiredAt,
+          last_paid_plan:
+            previousPlan === 'monthly' || previousPlan === 'yearly' || previousPlan === 'trial'
+              ? previousPlan
+              : null,
           subscription_status: 'active',
           plan_type: 'free',
           current_period_end: null,
@@ -59,8 +68,6 @@ export async function syncExpiredStoreSubscription(
         .lte('current_period_end', new Date().toISOString())
         .select('*')
         .maybeSingle();
-
-      await revalidateStoreAndBranches(admin, mainStore.id);
 
       if (downgraded) {
         return { store: downgraded as Store, expiredNotice };
@@ -80,7 +87,6 @@ export async function syncExpiredStoreSubscription(
     };
   }
 
-  // 2. Caso legado: Tienda principal que había quedado 'inactive' -> activar su 1er negocio Free
   if (!mainStore.parent_store_id && mainStore.subscription_status === 'inactive') {
     try {
       const admin = createAdminClient();
@@ -106,26 +112,33 @@ export async function syncExpiredStoreSubscription(
 }
 
 /**
- * Barre y da de baja masivamente en PostgreSQL todas las suscripciones vencidas no debitadas/renovadas.
+ * Barre y da de baja masivamente en PostgreSQL todas las suscripciones vencidas no renovadas,
+ * devolviendo los IDs de las casas matrices vencidas para purgar la caché ISR desde el Route Handler.
  */
-export async function bulkExpireOverdueSubscriptions(admin: SupabaseClient): Promise<number> {
+export async function bulkExpireOverdueSubscriptions(
+  admin: SupabaseClient
+): Promise<{ expiredCount: number; expiredMainStoreIds: string[] }> {
   try {
     const nowIso = new Date().toISOString();
-    const { data } = await admin
+    const { data: overdueRows } = await admin
       .from('stores')
-      .update({
-        subscription_status: 'active',
-        plan_type: 'free',
-        current_period_end: null,
-      })
+      .select('id, plan_type, current_period_end')
       .is('parent_store_id', null)
       .in('plan_type', ['monthly', 'yearly', 'trial'])
       .not('current_period_end', 'is', null)
-      .lte('current_period_end', nowIso)
-      .select('id');
+      .lte('current_period_end', nowIso);
 
-    return data?.length ?? 0;
+    if (!overdueRows || overdueRows.length === 0) {
+      return { expiredCount: 0, expiredMainStoreIds: [] };
+    }
+
+    await admin.rpc('expire_overdue_subscriptions');
+
+    return {
+      expiredCount: overdueRows.length,
+      expiredMainStoreIds: overdueRows.map((r) => String(r.id)),
+    };
   } catch {
-    return 0;
+    return { expiredCount: 0, expiredMainStoreIds: [] };
   }
 }

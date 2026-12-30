@@ -9,7 +9,7 @@ import {
   type PriceSortOption,
 } from '@/lib/menu/filterDishes';
 import type { Product, ProductBadge } from '@/lib/types';
-import { cn, formatPrice } from '@/lib/utils';
+import { cn, formatPrice, getEffectiveProductPrice } from '@/lib/utils';
 
 type Props = {
   open: boolean;
@@ -33,7 +33,9 @@ export function DishFiltersSheet({
   onChange,
 }: Props) {
   const availableProducts = products.filter((p) => p.available);
-  const prices = availableProducts.map((p) => Number(p.price)).filter((n) => n > 0);
+  const prices = availableProducts
+    .map((p) => getEffectiveProductPrice(p))
+    .filter((n) => n > 0);
   const maxCatalogPrice = prices.length > 0 ? Math.max(...prices) : 0;
 
   function toggleBadge(badge: ProductBadge) {
@@ -44,13 +46,12 @@ export function DishFiltersSheet({
     onChange({ ...filters, badges: nextBadges });
   }
 
-  // Sugerencias rápidas de tope de precio basadas en el menú real
   const priceCaps =
     maxCatalogPrice > 4000
       ? Array.from(
           new Set([
-            Math.round(maxCatalogPrice * 0.4 / 500) * 500,
-            Math.round(maxCatalogPrice * 0.7 / 500) * 500,
+            Math.round((maxCatalogPrice * 0.4) / 500) * 500,
+            Math.round((maxCatalogPrice * 0.7) / 500) * 500,
           ])
         ).filter((v) => v > 0 && v < maxCatalogPrice)
       : [];
@@ -58,7 +59,6 @@ export function DishFiltersSheet({
   return (
     <Sheet open={open} onClose={onClose} title="Filtrar platos">
       <div className="space-y-5 pt-1">
-        {/* Preferencias y etiquetas dietarias */}
         <div>
           <p className="mb-2 text-xs font-semibold text-muted">Preferencias</p>
           <div className="flex flex-wrap gap-2">
@@ -89,7 +89,6 @@ export function DishFiltersSheet({
           </div>
         </div>
 
-        {/* Orden por precio */}
         <div>
           <p className="mb-2 text-xs font-semibold text-muted">Orden</p>
           <div className="flex flex-wrap gap-2">
@@ -114,7 +113,6 @@ export function DishFiltersSheet({
           </div>
         </div>
 
-        {/* Tope de precio opcional */}
         {priceCaps.length > 0 && (
           <div>
             <p className="mb-2 text-xs font-semibold text-muted">Precio máximo</p>

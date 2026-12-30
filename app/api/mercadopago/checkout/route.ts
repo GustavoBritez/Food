@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { isPaidSubscriptionActive } from '@/lib/billing/entitlements';
+import { recordServerMarketingConversion } from '@/lib/marketing/serverTrack';
 import {
   createPreference,
   isValidPlanId,
@@ -48,7 +49,7 @@ export async function POST(req: Request) {
     const hasPaidPlan = isPaidSubscriptionActive(store);
     const periodEndMs = store.current_period_end ? new Date(store.current_period_end).getTime() : 0;
 
-    // Regla Freemium: cupo extra ($25.000) requiere contar con Plan Mensual o Anual activo
+    // Regla Freemium: cupo extra (USD 25 al MEP) requiere contar con Plan Mensual o Anual activo
     if (plan === 'extra_branch' && !hasPaidPlan) {
       return NextResponse.json(
         {
@@ -100,10 +101,14 @@ export async function POST(req: Request) {
 
     try {
       const admin = createAdminClient();
-      await admin
-        .from('stores')
-        .update({ mp_preference_id: preference.id })
-        .eq('id', store.id);
+      await Promise.all([
+        admin.from('stores').update({ mp_preference_id: preference.id }).eq('id', store.id),
+        recordServerMarketingConversion(admin, {
+          eventName: 'checkout_started',
+          storeId: store.id,
+          distinctSeed: user.id,
+        }),
+      ]);
     } catch (saveErr) {
       console.warn('[MP Checkout] No se pudo guardar mp_preference_id:', saveErr);
     }

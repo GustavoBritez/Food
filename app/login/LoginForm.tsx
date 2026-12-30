@@ -8,6 +8,7 @@ type Status = 'idle' | 'sending' | 'sent' | 'verifying' | 'error';
 
 const ERRORS: Record<string, string> = {
   link: 'El link expiró o ya fue usado. Podés pedir uno nuevo o ingresar el código numérico de tu correo.',
+  config: 'La configuración de autenticación del servidor aún no está disponible.',
 };
 
 export function LoginForm({ next, error }: { next: string; error?: string }) {
@@ -73,10 +74,10 @@ export function LoginForm({ next, error }: { next: string; error?: string }) {
     setStatus('sent');
   }
 
-  // Verificación de código numérico de 6 dígitos
+  // Verificación de código numérico de 6 dígitos (limpia espacios internos al pegar desde el mail)
   async function handleVerifyOtp(e: React.FormEvent) {
     e.preventDefault();
-    const cleanToken = otpCode.trim();
+    const cleanToken = otpCode.replace(/\D/g, '');
     if (!cleanToken) return;
 
     setStatus('verifying');
@@ -125,17 +126,16 @@ export function LoginForm({ next, error }: { next: string; error?: string }) {
               id="otp-input"
               type="text"
               inputMode="numeric"
-              pattern="[0-9]*"
-              maxLength={8}
+              maxLength={10}
               placeholder="123456"
               value={otpCode}
-              onChange={(e) => setOtpCode(e.target.value)}
+              onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
               className="input font-mono tracking-widest text-center text-lg font-bold"
               autoFocus
             />
             <button
               type="submit"
-              disabled={status === 'verifying' || !otpCode.trim()}
+              disabled={status === 'verifying' || otpCode.replace(/\D/g, '').length < 6}
               className="btn-primary shrink-0 px-4"
             >
               {status === 'verifying' ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Entrar'}
@@ -184,7 +184,7 @@ export function LoginForm({ next, error }: { next: string; error?: string }) {
           inputMode="email"
           autoComplete="email"
           required
-          placeholder="gustavo.britez.alv@gmail.com"
+          placeholder="hola@tunegocio.com"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           className="input"

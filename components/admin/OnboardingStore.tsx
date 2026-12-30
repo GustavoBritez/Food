@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { ArrowRight, Loader2, Store as StoreIcon, Truck } from 'lucide-react';
 import { Logo } from '@/components/Logo';
+import { readStoredAttribution } from '@/lib/marketing/attribution';
+import { trackEvent } from '@/lib/marketing/track';
 import { createClient } from '@/lib/supabase/client';
 import type { BusinessType, Category, Store } from '@/lib/types';
 import { cn, isReservedSlug, normalizeWhatsapp, SLUG_REGEX, slugify } from '@/lib/utils';
@@ -53,8 +55,9 @@ export function OnboardingStore({ userId, onCreated }: Props) {
       setError('');
 
       const supabase = createClient();
+      const attr = readStoredAttribution();
 
-      // 1. Crear el 1er negocio (nace en Plan Free activo)
+      // 1. Crear el 1er negocio (nace en Plan Free activo por defecto en PostgreSQL + atribución UTM)
       const { data: newStore, error: storeErr } = await supabase
         .from('stores')
         .insert({
@@ -64,6 +67,9 @@ export function OnboardingStore({ userId, onCreated }: Props) {
           business_type: businessType,
           category_tag: businessType === 'food_truck' ? 'Food Trucks' : 'Restaurante',
           created_by: userId,
+          acquisition_campaign: attr?.utm_campaign ?? null,
+          acquisition_source: attr?.utm_source ?? null,
+          acquisition_medium: attr?.utm_medium ?? null,
         })
         .select()
         .single();
@@ -75,14 +81,14 @@ export function OnboardingStore({ userId, onCreated }: Props) {
         throw new Error(storeErr.message);
       }
 
-      // 2. Asegurar activación Freemium si la DB aún tenía el trigger anterior
-      if (newStore.subscription_status === 'inactive') {
-        await fetch('/api/mercadopago/trial', { method: 'POST' }).catch(() => undefined);
-        newStore.subscription_status = 'active';
-        newStore.plan_type = 'free';
-      }
+      trackEvent({
+        eventName: 'store_created_free',
+        audience: 'b2b',
+        storeId: newStore.id,
+        path: '/admin',
+      });
 
-      // 3. Crear categorías iniciales con sus UUIDs reales de PostgreSQL
+      // 2. Crear categorías iniciales con sus UUIDs reales de PostgreSQL
       const { data: insertedCats } = await supabase
         .from('categories')
         .insert([

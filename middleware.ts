@@ -1,9 +1,6 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
-const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-anon-key';
-
 type CookieToSet = {
   name: string;
   value: string;
@@ -17,6 +14,7 @@ function isPublicStatelessApi(pathname: string, method: string, searchParams: UR
   if (
     pathname === '/api/mercadopago/webhook' ||
     pathname === '/api/analytics/visit' ||
+    pathname === '/api/analytics/event' ||
     pathname.startsWith('/api/pwa-icon/')
   ) {
     return true;
@@ -31,9 +29,25 @@ function isPublicStatelessApi(pathname: string, method: string, searchParams: UR
   return false;
 }
 
+function isProtectedAppRoute(pathname: string): boolean {
+  return pathname.startsWith('/admin') || pathname.startsWith('/marketing');
+}
+
+function buildLoginRedirect(request: NextRequest, pathname: string, errorCode?: string) {
+  const url = request.nextUrl.clone();
+  url.pathname = '/login';
+  url.search = '';
+  url.searchParams.set('next', pathname);
+  if (errorCode) {
+    url.searchParams.set('error', errorCode);
+  }
+  return NextResponse.redirect(url);
+}
+
 /**
- * Redirige dominios viejos (food-sand-alpha.vercel.app) al dominio oficial www.cartaapp.com.ar,
- * evita round-trips innecesarios de Auth cuando no existen cookies `sb-*` y protege /admin.
+ * Redirige dominios viejos al dominio oficial www.cartaapp.com.ar,
+ * captura ?code= en `/` sin volver dinámica la portada, evita round-trips innecesarios de Auth
+ * cuando no existen cookies `sb-*` y protege `/admin` y `/marketing` en modo Fail-Closed.
  */
 export async function middleware(request: NextRequest) {
   const { pathname, searchParams, search, hostname } = request.nextUrl;
@@ -49,8 +63,21 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(`${safeOrigin}${pathname}${search}`, 308);
   }
 
-  // 1. Salida en 0ms para portada pública y endpoints públicos sin sesión
-  if (pathname === '/' || isPublicStatelessApi(pathname, request.method, searchParams)) {
+  // 1. Portada pública: interceptar ?code= de Magic Link sin forzar SSR dinámico en app/page.tsx
+  if (pathname === '/') {
+    const code = searchParams.get('code');
+    if (code) {
+      const cbUrl = request.nextUrl.clone();
+      cbUrl.pathname = '/auth/callback';
+      cbUrl.search = '';
+      cbUrl.searchParams.set('code', code);
+      cbUrl.searchParams.set('next', '/admin');
+      return NextResponse.redirect(cbUrl);
+    }
+    return NextResponse.next();
+  }
+
+  if (isPublicStatelessApi(pathname, request.method, searchParams)) {
     return NextResponse.next();
   }
 
@@ -62,29 +89,31 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  if (!process.env.NEXT_PUBLIC_SUPABASE_URL) {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+
+  // Fail-Closed: si faltan variables de Supabase en el entorno, bloquear acceso a rutas privadas
+  if (!supabaseUrl || !supabaseAnonKey) {
+    if (isProtectedAppRoute(pathname)) {
+      return buildLoginRedirect(request, pathname, 'config');
+    }
     return NextResponse.next();
   }
 
   // 3. Fast-path O(1): si el navegador no envía ninguna cookie `sb-*`, el visitante NO tiene sesión.
-  //    Evita instanciar @supabase/ssr y hacer un round-trip HTTPS a Supabase Auth en frío.
   const allCookies = request.cookies.getAll();
   const hasSupabaseCookie = allCookies.some((c) => c.name.startsWith('sb-'));
 
   if (!hasSupabaseCookie) {
-    if (pathname.startsWith('/admin')) {
-      const url = request.nextUrl.clone();
-      url.pathname = '/login';
-      url.search = '';
-      url.searchParams.set('next', pathname);
-      return NextResponse.redirect(url);
+    if (isProtectedAppRoute(pathname)) {
+      return buildLoginRedirect(request, pathname);
     }
     return NextResponse.next();
   }
 
   let response = NextResponse.next({ request });
 
-  const supabase = createServerClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
     cookies: {
       getAll() {
         return request.cookies.getAll();
@@ -103,17 +132,15 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!user && pathname.startsWith('/admin')) {
-    const url = request.nextUrl.clone();
-    url.pathname = '/login';
-    url.search = '';
-    url.searchParams.set('next', pathname);
-    return NextResponse.redirect(url);
+  if (!user && isProtectedAppRoute(pathname)) {
+    return buildLoginRedirect(request, pathname);
   }
 
   if (user && pathname === '/login') {
+    const rawNext = searchParams.get('next') || '/admin';
+    const safeNext = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '/admin';
     const url = request.nextUrl.clone();
-    url.pathname = '/admin';
+    url.pathname = safeNext;
     url.search = '';
     return NextResponse.redirect(url);
   }
@@ -122,5 +149,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/', '/admin/:path*', '/login', '/auth/:path*', '/api/:path*'],
+  matcher: ['/', '/admin/:path*', '/marketing/:path*', '/login', '/auth/:path*', '/api/:path*'],
 };

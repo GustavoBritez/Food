@@ -11,7 +11,7 @@ import { createClient } from '@/lib/supabase/server';
 import type { AdminFeedPost } from '@/lib/types';
 
 export const metadata: Metadata = {
-  title: '¿Qué hacemos? · Carta App',
+  title: '¿Qué hacemos?',
   description: 'Novedades, historias y locales destacados de Carta App.',
 };
 

@@ -12,6 +12,7 @@ import {
   Inbox,
   Loader2,
   Map as MapIcon,
+  Megaphone,
   RefreshCw,
   Search,
   Sparkles,
@@ -24,12 +25,18 @@ import type {
   ManagedBusinessItem,
   StoreTrafficMetrics,
 } from '@/app/api/admin/overview/route';
+import type {
+  PublicationsBundle,
+  StoreOption,
+} from '@/components/admin/PublicationsControlCenter';
 import { GhibliFoodIcon } from '@/components/map/GhibliFoodIcons';
 import {
   DEMO_GASTRO_EVENTS,
   DEMO_MAP_MARKERS,
   DEMO_PUBLICATION_REQUESTS,
 } from '@/lib/demo';
+import type { GastroEvent, GastroMapMarker, Store } from '@/lib/types';
+import { cn } from '@/lib/utils';
 
 const PublicationsControlCenter = dynamic(
   () =>
@@ -44,8 +51,6 @@ const PublicationsControlCenter = dynamic(
     ),
   }
 );
-import type { GastroEvent, GastroMapMarker, Store } from '@/lib/types';
-import { cn } from '@/lib/utils';
 
 type Props = {
   stores: Store[];
@@ -116,7 +121,7 @@ function buildDemoOverview(): {
     accounts: [
       {
         ownerId: 'demo-user',
-        ownerEmail: 'demo@cartaapp.com',
+        ownerEmail: 'demo@cartaapp.com.ar',
         ownerCreatedAt: new Date(Date.now() - 25 * 86_400_000).toISOString(),
         lastSignInAt: new Date().toISOString(),
         effectiveTier: 'yearly',
@@ -129,7 +134,7 @@ function buildDemoOverview(): {
             id: 'demo-store',
             name: 'Restaurante de Prueba',
             slug: 'demo',
-            whatsapp: '5491128989237',
+            whatsapp: '5491100000000',
             location: 'Palermo, CABA',
             isBranch: false,
             parentStoreId: null,
@@ -150,7 +155,7 @@ function buildDemoOverview(): {
             id: 'demo-truck',
             name: 'Food Truck Plaza',
             slug: 'demo-truck',
-            whatsapp: '5491128989237',
+            whatsapp: '5491100000000',
             location: 'Plaza Serrano, CABA',
             isBranch: true,
             parentStoreId: 'demo-store',
@@ -232,21 +237,24 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
         }
   );
 
-  // Negocio X seleccionado para inspeccionar tráfico específico (null = vista global)
   const [selectedBusinessId, setSelectedBusinessId] = useState<string | null>(null);
 
-  // Contadores en vivo de tickets, ¿Qué hacemos? y Explorar
+  // Estado compartido de publicaciones para evitar fetch duplicado al cambiar de pestaña
+  const [publicationsBundle, setPublicationsBundle] = useState<PublicationsBundle | null>(null);
   const [pendingTicketsCount, setPendingTicketsCount] = useState<number>(() =>
     isDemo ? DEMO_PUBLICATION_REQUESTS.filter((r) => r.status === 'pending').length : 0
   );
   const [activeFeedCount, setActiveFeedCount] = useState<number | null>(null);
   const [activePromosCount, setActivePromosCount] = useState<number | null>(null);
+
   const [mapMarkers, setMapMarkers] = useState<GastroMapMarker[]>(() =>
     isDemo ? DEMO_MAP_MARKERS : []
   );
   const [mapEvents, setMapEvents] = useState<GastroEvent[]>(() =>
     isDemo ? DEMO_GASTRO_EVENTS : []
   );
+  const [busyMapActionId, setBusyMapActionId] = useState<string | null>(null);
+  const [mapActionError, setMapActionError] = useState<string | null>(null);
 
   const handleCountsChange = useCallback(
     ({
@@ -291,35 +299,63 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
   }, [days, isDemo]);
 
   useEffect(() => {
-    loadOverview();
+    void loadOverview();
   }, [loadOverview]);
 
+  // Carga única de contadores + datos de publicaciones reutilizables por PublicationsControlCenter
   useEffect(() => {
     if (isDemo) return;
+    let cancelled = false;
+
     Promise.all([
       fetch('/api/publication-requests?scope=admin').then((r) => r.json()).catch(() => ({})),
       fetch('/api/map-requests?scope=admin').then((r) => r.json()).catch(() => ({})),
       fetch('/api/feed-posts?scope=admin').then((r) => r.json()).catch(() => ({})),
       fetch('/api/admin/promos').then((r) => r.json()).catch(() => ({})),
     ]).then(([reqData, mapReqData, feedData, promoData]) => {
-      const pendingPromo =
-        typeof reqData?.counts?.pending === 'number' ? reqData.counts.pending : 0;
-      const pendingMap =
-        typeof mapReqData?.counts?.pending === 'number' ? mapReqData.counts.pending : 0;
-      setPendingTicketsCount(pendingPromo + pendingMap);
+      if (cancelled) return;
 
-      if (Array.isArray(feedData?.posts)) {
-        setActiveFeedCount(
-          feedData.posts.filter((p: { is_active?: boolean }) => p.is_active !== false).length
-        );
-      }
-      if (Array.isArray(promoData?.promos)) {
-        setActivePromosCount(
-          promoData.promos.filter((p: { is_active?: boolean }) => p.is_active !== false).length
-        );
-      }
+      const tickets = Array.isArray(reqData?.requests) ? reqData.requests : [];
+      const mapTickets = Array.isArray(mapReqData?.requests) ? mapReqData.requests : [];
+      const feedPosts = Array.isArray(feedData?.posts) ? feedData.posts : [];
+      const promos = Array.isArray(promoData?.promos) ? promoData.promos : [];
+      const mergedStores: StoreOption[] =
+        (Array.isArray(promoData?.stores) && promoData.stores.length > 0
+          ? promoData.stores
+          : Array.isArray(feedData?.stores) && feedData.stores.length > 0
+          ? feedData.stores
+          : stores) as StoreOption[];
+
+      setPublicationsBundle({
+        tickets,
+        mapTickets,
+        feedPosts,
+        promos,
+        allStores: mergedStores,
+      });
+
+      const pendingPromo =
+        typeof reqData?.counts?.pending === 'number'
+          ? reqData.counts.pending
+          : tickets.filter((t: { status?: string }) => t.status === 'pending').length;
+      const pendingMap =
+        typeof mapReqData?.counts?.pending === 'number'
+          ? mapReqData.counts.pending
+          : mapTickets.filter((t: { status?: string }) => t.status === 'pending').length;
+
+      setPendingTicketsCount(pendingPromo + pendingMap);
+      setActiveFeedCount(
+        feedPosts.filter((p: { is_active?: boolean }) => p.is_active !== false).length
+      );
+      setActivePromosCount(
+        promos.filter((p: { is_active?: boolean }) => p.is_active !== false).length
+      );
     });
-  }, [isDemo]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isDemo, stores]);
 
   useEffect(() => {
     if (isDemo) return;
@@ -344,12 +380,13 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
     return map;
   }, [accounts]);
 
-  const activeSelection = selectedBusinessId ? allBusinessesMap.get(selectedBusinessId) ?? null : null;
+  const activeSelection = selectedBusinessId
+    ? allBusinessesMap.get(selectedBusinessId) ?? null
+    : null;
   const displayedTraffic: StoreTrafficMetrics = activeSelection
     ? activeSelection.business.traffic
     : totals.globalTraffic;
 
-  // Serie diaria ordenada para el gráfico
   const dailySeries = useMemo(() => {
     const entries = Object.entries(displayedTraffic.byDay).sort(([a], [b]) =>
       a.localeCompare(b)
@@ -389,15 +426,26 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
   }, [accounts, search]);
 
   async function handleDeleteMapMarker(id: string) {
+    if (!confirm('¿Quitar este pin del Paseo Gastronómico?')) return;
     if (isDemo || id.startsWith('demo-')) {
       setMapMarkers((prev) => prev.filter((m) => m.id !== id));
       return;
     }
-    const res = await fetch(`/api/map-markers?id=${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
-    if (res.ok) {
+    try {
+      setBusyMapActionId(id);
+      setMapActionError(null);
+      const res = await fetch(`/api/map-markers?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'No se pudo quitar el pin del mapa.');
+      }
       setMapMarkers((prev) => prev.filter((m) => m.id !== id));
+    } catch (err: unknown) {
+      setMapActionError(err instanceof Error ? err.message : 'Error al quitar pin.');
+    } finally {
+      setBusyMapActionId(null);
     }
   }
 
@@ -409,15 +457,25 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
       );
       return;
     }
-    const res = await fetch('/api/map-events', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: ev.id, is_active: nextActive }),
-    });
-    if (res.ok) {
+    try {
+      setBusyMapActionId(ev.id);
+      setMapActionError(null);
+      const res = await fetch('/api/map-events', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: ev.id, is_active: nextActive }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'No se pudo actualizar el estado del evento.');
+      }
       setMapEvents((prev) =>
         prev.map((item) => (item.id === ev.id ? { ...item, is_active: nextActive } : item))
       );
+    } catch (err: unknown) {
+      setMapActionError(err instanceof Error ? err.message : 'Error al actualizar evento.');
+    } finally {
+      setBusyMapActionId(null);
     }
   }
 
@@ -427,17 +485,27 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
       setMapEvents((prev) => prev.filter((e) => e.id !== id));
       return;
     }
-    const res = await fetch(`/api/map-events?id=${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
-    if (res.ok) {
+    try {
+      setBusyMapActionId(id);
+      setMapActionError(null);
+      const res = await fetch(`/api/map-events?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'No se pudo eliminar el evento.');
+      }
       setMapEvents((prev) => prev.filter((e) => e.id !== id));
+    } catch (err: unknown) {
+      setMapActionError(err instanceof Error ? err.message : 'Error al eliminar evento.');
+    } finally {
+      setBusyMapActionId(null);
     }
   }
 
   return (
     <div className="w-full min-w-0 space-y-5 animate-fade-in">
-      {/* Navegación interna minimalista y centrada de Gestionar */}
+      {/* Navegación interna de Gestionar + acceso rápido a Marketing y CRM */}
       <div className="flex flex-col gap-2.5 rounded-3xl border border-black/[0.06] bg-white p-2.5 shadow-soft sm:flex-row sm:items-center sm:justify-between">
         <div className="grid w-full grid-cols-2 gap-1 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-1.5">
           <button
@@ -492,9 +560,7 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
               <span
                 className={cn(
                   'ml-0.5 inline-flex h-4.5 min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-bold tabular-nums',
-                  subTab === 'feed'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-black/[0.06] text-muted'
+                  subTab === 'feed' ? 'bg-white/20 text-white' : 'bg-black/[0.06] text-muted'
                 )}
               >
                 {activeFeedCount}
@@ -516,9 +582,7 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
               <span
                 className={cn(
                   'ml-0.5 inline-flex h-4.5 min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10px] font-bold tabular-nums',
-                  subTab === 'promos'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-black/[0.06] text-muted'
+                  subTab === 'promos' ? 'bg-white/20 text-white' : 'bg-black/[0.06] text-muted'
                 )}
               >
                 {activePromosCount}
@@ -530,13 +594,21 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
             type="button"
             onClick={() => setSubTab('map')}
             className={cn(
-              'btn col-span-2 sm:col-span-1 h-9 px-3 sm:px-4 text-xs font-semibold',
+              'btn h-9 px-3 sm:px-4 text-xs font-semibold',
               subTab === 'map' ? 'bg-ink text-white' : 'text-muted hover:bg-canvas hover:text-ink'
             )}
           >
             <MapIcon className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">Mapa</span>
           </button>
+
+          <Link
+            href="/marketing"
+            className="btn h-9 bg-emerald-500/12 px-3 sm:px-4 text-xs font-bold text-emerald-800 hover:bg-emerald-500/20"
+          >
+            <Megaphone className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Marketing & CRM</span>
+          </Link>
         </div>
 
         {subTab === 'metrics' && (
@@ -566,9 +638,6 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
         )}
       </div>
 
-      {/* =======================================================================
-          SUB-TAB 1: CUENTAS CREADAS Y MÉTRICAS DE TRÁFICO POR NEGOCIO X
-         ======================================================================= */}
       {subTab === 'metrics' && (
         <div className="space-y-6">
           {error && (
@@ -577,7 +646,6 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
             </div>
           )}
 
-          {/* KPIs Globales */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="card p-4">
               <p className="text-xs text-muted">Cuentas creadas</p>
@@ -608,7 +676,6 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
             </div>
           </div>
 
-          {/* Panel de Concurrencia por Día, Hora Local y Zona Horaria (Global o del Negocio X elegido) */}
           <div className="card p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -642,7 +709,6 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
             </div>
 
             <div className="grid gap-6 lg:grid-cols-2">
-              {/* Concurrencia por Día */}
               <div className="rounded-2xl bg-canvas/70 p-4">
                 <div className="mb-3 flex items-center justify-between">
                   <span className="text-xs font-semibold text-ink">Personas por día</span>
@@ -657,7 +723,7 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
                   <div className="flex h-36 items-end gap-1.5 pt-4">
                     {dailySeries.map(([dateStr, count]) => {
                       const heightPct = Math.max(8, Math.round((count / maxDayVal) * 100));
-                      const shortDay = dateStr.slice(5); // MM-DD
+                      const shortDay = dateStr.slice(5);
                       return (
                         <div
                           key={dateStr}
@@ -673,9 +739,7 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
                               className="w-full max-w-[22px] rounded-t-lg bg-ink transition-all duration-300 group-hover:bg-emerald-600"
                             />
                           </div>
-                          <span className="text-[9.5px] tabular-nums text-subtle">
-                            {shortDay}
-                          </span>
+                          <span className="text-[9.5px] tabular-nums text-subtle">{shortDay}</span>
                         </div>
                       );
                     })}
@@ -683,7 +747,6 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
                 )}
               </div>
 
-              {/* Concurrencia por Franja Horaria (00 a 23 hs según Zona Horaria) */}
               <div className="rounded-2xl bg-canvas/70 p-4">
                 <div className="mb-3 flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
@@ -707,9 +770,7 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
                             style={{ height: `${heightPct}%` }}
                             className={cn(
                               'w-full rounded-t-md transition-all duration-300',
-                              count === 0
-                                ? 'bg-black/10'
-                                : 'bg-emerald-600 group-hover:bg-ink'
+                              count === 0 ? 'bg-black/10' : 'bg-emerald-600 group-hover:bg-ink'
                             )}
                           />
                         </div>
@@ -723,7 +784,6 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
               </div>
             </div>
 
-            {/* Zonas Horarias detectadas */}
             {timezoneEntries.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 border-t border-black/[0.05] pt-3">
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-muted">
@@ -747,7 +807,6 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
             )}
           </div>
 
-          {/* Lista de Cuentas Creadas y desglose individual por cada X Negocio */}
           <div className="card overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] px-5 py-4">
               <div className="flex items-center gap-2">
@@ -808,7 +867,6 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
                       </div>
                     </div>
 
-                    {/* Desglose individual por cada X negocio de esa cuenta */}
                     {acc.businesses.length === 0 ? (
                       <p className="text-xs italic text-subtle">
                         Cuenta registrada sin negocio creado aún.
@@ -878,25 +936,27 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
         </div>
       )}
 
-      {/* =======================================================================
-          SUB-TABS DE PUBLICACIONES UNIFICADAS: SOLICITUDES, ¿QUÉ HACEMOS? Y EXPLORAR
-         ======================================================================= */}
       {(subTab === 'tickets' || subTab === 'feed' || subTab === 'promos') && (
         <PublicationsControlCenter
           section={subTab}
           stores={stores}
           userId={userId}
           isDemo={isDemo}
+          initialBundle={publicationsBundle}
+          onBundleChange={setPublicationsBundle}
           onPendingCountChange={setPendingTicketsCount}
           onCountsChange={handleCountsChange}
         />
       )}
 
-      {/* =======================================================================
-          SUB-TAB: PASEO GASTRONÓMICO (EVENTOS Y PINES)
-         ======================================================================= */}
       {subTab === 'map' && (
         <div className="space-y-4">
+          {mapActionError && (
+            <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-900">
+              {mapActionError}
+            </div>
+          )}
+
           <div className="card flex flex-wrap items-center justify-between gap-3 p-5">
             <div>
               <h3 className="text-base font-bold text-ink">
@@ -911,7 +971,6 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
             </Link>
           </div>
 
-          {/* Lista de Puntos de Evento */}
           <div className="card p-4 sm:p-5 space-y-3">
             <h4 className="text-sm font-bold text-ink">
               🎪 Puntos de Evento ({mapEvents.length})
@@ -922,90 +981,109 @@ export function SuperAdminPanel({ stores, userId, isDemo = false }: Props) {
               </p>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2">
-                {mapEvents.map((ev) => (
-                  <div
-                    key={ev.id}
-                    className={cn(
-                      'rounded-2xl border p-3.5 space-y-2',
-                      ev.is_active
-                        ? 'border-fuchsia-500/20 bg-fuchsia-500/[0.04]'
-                        : 'border-dashed border-black/15 bg-canvas/70 opacity-75'
-                    )}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-ink">🎪 {ev.title}</p>
-                        <p className="truncate text-xs text-muted">
-                          {ev.address_label || `${ev.lat.toFixed(4)}, ${ev.lng.toFixed(4)}`} ·{' '}
-                          <strong>{ev.participants.length} local(es) adherido(s)</strong>
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleMapEvent(ev)}
-                          className="btn-secondary h-7 px-2.5 text-[11px] font-semibold"
-                        >
-                          {ev.is_active ? 'Pausar' : 'Activar'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteMapEvent(ev.id)}
-                          className="icon-btn h-7 w-7 hover:text-red-600"
-                          title="Eliminar evento"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {ev.participants.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {ev.participants.map((p) => (
-                          <span
-                            key={p.id}
-                            className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-ink ring-1 ring-black/5"
+                {mapEvents.map((ev) => {
+                  const isBusy = busyMapActionId === ev.id;
+                  return (
+                    <div
+                      key={ev.id}
+                      className={cn(
+                        'rounded-2xl border p-3.5 space-y-2',
+                        ev.is_active
+                          ? 'border-fuchsia-500/20 bg-fuchsia-500/[0.04]'
+                          : 'border-dashed border-black/15 bg-canvas/70 opacity-75'
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold text-ink">🎪 {ev.title}</p>
+                          <p className="truncate text-xs text-muted">
+                            {ev.address_label || `${ev.lat.toFixed(4)}, ${ev.lng.toFixed(4)}`} ·{' '}
+                            <strong>{ev.participants.length} local(es) adherido(s)</strong>
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleToggleMapEvent(ev)}
+                            className="btn-secondary h-7 px-2.5 text-[11px] font-semibold"
                           >
-                            {p.store.business_type === 'food_truck' ? '🚚 ' : '🏪 '}
-                            {p.store.name}
-                          </span>
-                        ))}
+                            {isBusy ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : ev.is_active ? (
+                              'Pausar'
+                            ) : (
+                              'Activar'
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDeleteMapEvent(ev.id)}
+                            className="icon-btn h-7 w-7 hover:text-red-600"
+                            title="Eliminar evento"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
-                    )}
-                  </div>
-                ))}
+
+                      {ev.participants.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {ev.participants.map((p) => (
+                            <span
+                              key={p.id}
+                              className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-ink ring-1 ring-black/5"
+                            >
+                              {p.store.business_type === 'food_truck' ? '🚚 ' : '🏪 '}
+                              {p.store.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {mapMarkers.map((m) => (
-              <div
-                key={m.id}
-                className="card flex items-center justify-between gap-3 p-4"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <GhibliFoodIcon type={m.food_type} size={40} />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-ink">
-                      {m.business_type === 'food_truck' ? '🚚 ' : ''}
-                      {m.title}
-                    </p>
-                    <p className="truncate text-xs text-muted">
-                      {m.note || `${m.lat.toFixed(4)}, ${m.lng.toFixed(4)}`}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteMapMarker(m.id)}
-                  className="icon-btn h-8 w-8 shrink-0 hover:text-red-600"
-                  title="Quitar del mapa"
+            {mapMarkers.map((m) => {
+              const isBusy = busyMapActionId === m.id;
+              return (
+                <div
+                  key={m.id}
+                  className="card flex items-center justify-between gap-3 p-4"
                 >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
+                  <div className="flex items-center gap-3 min-w-0">
+                    <GhibliFoodIcon type={m.food_type} size={40} />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-ink">
+                        {m.business_type === 'food_truck' ? '🚚 ' : ''}
+                        {m.title}
+                      </p>
+                      <p className="truncate text-xs text-muted">
+                        {m.note || `${m.lat.toFixed(4)}, ${m.lng.toFixed(4)}`}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleDeleteMapMarker(m.id)}
+                    className="icon-btn h-8 w-8 shrink-0 hover:text-red-600"
+                    title="Quitar del mapa"
+                  >
+                    {isBusy ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

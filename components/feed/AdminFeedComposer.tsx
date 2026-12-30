@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import { useRef, useState } from 'react';
 import { ImagePlus, Loader2, Pin, Send, X } from 'lucide-react';
-import { uploadImage } from '@/lib/storage';
+import { cleanupUnusedMediaClient, uploadImage } from '@/lib/storage';
 import { createClient } from '@/lib/supabase/client';
 import type { AdminFeedPost } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -259,7 +259,13 @@ export function AdminFeedComposer({
               <Image src={url} alt={`Foto ${idx + 1}`} fill sizes="160px" className="object-cover" />
               <button
                 type="button"
-                onClick={() => setImageUrls((prev) => prev.filter((_, i) => i !== idx))}
+                onClick={() => {
+                  const removed = imageUrls[idx];
+                  if (!isDemo && removed) {
+                    cleanupUnusedMediaClient([removed]);
+                  }
+                  setImageUrls((prev) => prev.filter((_, i) => i !== idx));
+                }}
                 className="absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-full bg-black/70 text-white transition hover:bg-black"
                 aria-label="Quitar foto"
               >

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { AdminDashboard } from '@/components/admin/AdminDashboard';
 import { OnboardingStore } from '@/components/admin/OnboardingStore';
+import type { BillingPricingSnapshot } from '@/lib/billing/plans';
 import type { ExpiredSubscriptionNotice } from '@/lib/billing/syncExpiration';
 import type { Category, Product, Store } from '@/lib/types';
 
@@ -14,7 +15,9 @@ type Props = {
   userId: string;
   userEmail?: string;
   isSuperAdmin?: boolean;
+  canAccessMarketing?: boolean;
   expiredNotice?: ExpiredSubscriptionNotice | null;
+  pricing: BillingPricingSnapshot;
 };
 
 export function AdminClientWrapper({
@@ -25,7 +28,9 @@ export function AdminClientWrapper({
   userId,
   userEmail,
   isSuperAdmin = false,
+  canAccessMarketing = false,
   expiredNotice = null,
+  pricing,
 }: Props) {
   const [store, setStore] = useState<Store | null>(initialStore);
   const [stores, setStores] = useState<Store[]>(
@@ -55,7 +60,9 @@ export function AdminClientWrapper({
       userId={userId}
       userEmail={userEmail}
       isSuperAdmin={isSuperAdmin}
+      canAccessMarketing={canAccessMarketing}
       expiredNotice={expiredNotice}
+      pricing={pricing}
     />
   );
 }

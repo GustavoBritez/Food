@@ -2,6 +2,7 @@ import { ImageResponse } from 'next/og';
 import { NextRequest } from 'next/server';
 import { DEMO_BRANCH_SLUG, DEMO_BRANCH_STORE, DEMO_SLUG, DEMO_STORE } from '@/lib/demo';
 import { createPublicClient } from '@/lib/supabase/public';
+import { SLUG_REGEX } from '@/lib/utils';
 
 export const runtime = 'edge';
 
@@ -26,7 +27,7 @@ export async function GET(
     name = DEMO_BRANCH_STORE.name;
     logoUrl = DEMO_BRANCH_STORE.logo_url;
     accentColor = DEMO_BRANCH_STORE.accent_color || '#f97316';
-  } else {
+  } else if (SLUG_REGEX.test(cleanSlug)) {
     try {
       const supabase = createPublicClient();
       const { data: store } = await supabase

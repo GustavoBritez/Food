@@ -20,7 +20,11 @@ import {
   Truck,
 } from 'lucide-react';
 import { ClocheIcon } from '@/components/ClocheIcon';
-import { removeImageByUrl, uploadImage } from '@/lib/storage';
+import {
+  cleanupUnusedMediaClient,
+  uploadImage,
+  uploadLogoImage,
+} from '@/lib/storage';
 
 const StoreMapEventsPanel = dynamic(
   () => import('@/components/admin/StoreMapEventsPanel').then((m) => m.StoreMapEventsPanel),
@@ -141,6 +145,17 @@ export function StoreSettings({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
+  const tempUploadsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const refSet = tempUploadsRef.current;
+    return () => {
+      if (refSet.size > 0) {
+        cleanupUnusedMediaClient(Array.from(refSet));
+        refSet.clear();
+      }
+    };
+  }, [store.id]);
 
   const applyPreset = (preset: ThemePreset) => {
     setLayout(preset.layout);
@@ -244,7 +259,14 @@ export function StoreSettings({
       setUploadingLogo(true);
       setError('');
       const supabase = createClient();
-      const url = await uploadImage(supabase, userId, file);
+      const prevLogo = logoUrl;
+      // Sube en PNG <=512px para compatibilidad total con íconos PWA White-Label (next/og Satori)
+      const url = await uploadLogoImage(supabase, userId, file);
+      tempUploadsRef.current.add(url);
+      if (prevLogo && prevLogo !== store.logo_url) {
+        tempUploadsRef.current.delete(prevLogo);
+        cleanupUnusedMediaClient([prevLogo]);
+      }
       setLogoUrl(url);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'No se pudo subir el logo.');
@@ -261,7 +283,13 @@ export function StoreSettings({
       setUploadingCover(true);
       setError('');
       const supabase = createClient();
+      const prevCover = coverUrl;
       const url = await uploadImage(supabase, userId, file);
+      tempUploadsRef.current.add(url);
+      if (prevCover && prevCover !== store.cover_url) {
+        tempUploadsRef.current.delete(prevCover);
+        cleanupUnusedMediaClient([prevCover]);
+      }
       setCoverUrl(url);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'No se pudo subir la portada.');
@@ -356,11 +384,22 @@ export function StoreSettings({
         throw new Error(updateError.message);
       }
 
+      if (logoUrl) tempUploadsRef.current.delete(logoUrl);
+      if (coverUrl) tempUploadsRef.current.delete(coverUrl);
+
+      const replaced: Array<string | null | undefined> = [];
       if (store.logo_url && store.logo_url !== logoUrl) {
-        removeImageByUrl(supabase, store.logo_url);
+        replaced.push(store.logo_url);
       }
       if (store.cover_url && store.cover_url !== coverUrl) {
-        removeImageByUrl(supabase, store.cover_url);
+        replaced.push(store.cover_url);
+      }
+      if (tempUploadsRef.current.size > 0) {
+        replaced.push(...Array.from(tempUploadsRef.current));
+        tempUploadsRef.current.clear();
+      }
+      if (replaced.length > 0) {
+        cleanupUnusedMediaClient(replaced);
       }
 
       onUpdate(data as Store, store.slug !== cleanSlug ? store.slug : undefined);

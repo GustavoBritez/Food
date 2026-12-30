@@ -12,7 +12,7 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import type { Category, Product, Store } from '@/lib/types';
-import { formatPrice } from '@/lib/utils';
+import { formatPrice, getEffectiveProductPrice } from '@/lib/utils';
 
 type Props = {
   mainStore: Store;
@@ -203,7 +203,11 @@ export function CatalogManager({
                               )}
                             </div>
                             <p className="text-xs font-semibold tabular-nums text-muted">
-                              {formatPrice(prod.price)}
+                              {prod.price_variants &&
+                              prod.price_variants.length > 0 &&
+                              Number(prod.price) === 0
+                                ? `Desde ${formatPrice(getEffectiveProductPrice(prod))}`
+                                : formatPrice(getEffectiveProductPrice(prod))}
                             </p>
                           </div>
 

@@ -1,16 +1,19 @@
 'use client';
 
+import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Compass,
   Download,
+  MoreVertical,
   PlusSquare,
   Share2,
   Smartphone,
   Sparkles,
   X,
 } from 'lucide-react';
+import { trackEvent } from '@/lib/marketing/track';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -21,19 +24,23 @@ type Props = {
   className?: string;
   variant?: 'button' | 'badge' | 'glass';
   label?: string;
+  storeId?: string | null;
 };
 
 export function PwaInstallButton({
   className = '',
   variant = 'button',
   label = 'Instalar App',
+  storeId = null,
 }: Props) {
+  const pathname = usePathname();
+  const isStoreMenuContext = Boolean(pathname?.startsWith('/p/'));
+
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
 
-  // Detección de entorno
   const [platform, setPlatform] = useState({
     isIOS: false,
     isAndroid: false,
@@ -45,7 +52,6 @@ export function PwaInstallButton({
 
     if (typeof window === 'undefined') return;
 
-    // 1. Detectar si ya corre en modo PWA instalada (standalone)
     const standalone =
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
@@ -56,7 +62,6 @@ export function PwaInstallButton({
       return;
     }
 
-    // 2. Detección de plataforma móvil y navegadores integrados (WhatsApp, Instagram, etc.)
     const ua = navigator.userAgent || '';
     const isIOSDevice =
       /iPad|iPhone|iPod/.test(ua) ||
@@ -71,7 +76,6 @@ export function PwaInstallButton({
       isInApp: isInAppBrowser,
     });
 
-    // 3. Captura temprana de beforeinstallprompt
     const earlyPrompt = (window as unknown as { __pwaPrompt?: BeforeInstallPromptEvent }).__pwaPrompt;
     if (earlyPrompt) {
       setDeferredPrompt(earlyPrompt);
@@ -94,6 +98,12 @@ export function PwaInstallButton({
       setDeferredPrompt(null);
       setModalOpen(false);
       (window as unknown as { __pwaPrompt?: BeforeInstallPromptEvent | null }).__pwaPrompt = null;
+      trackEvent({
+        eventName: 'pwa_install',
+        audience: 'b2c',
+        storeId,
+        oncePerSessionKey: 'pwa_install',
+      });
     };
 
     window.addEventListener('pwa-prompt-ready', handlePromptReady);
@@ -105,9 +115,27 @@ export function PwaInstallButton({
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
-  }, []);
+  }, [storeId]);
 
-  // Si ya corre instalada en pantalla de inicio, no mostramos el botón
+  // Cerrar con Escape y bloquear scroll del body mientras el modal está abierto
+  useEffect(() => {
+    if (!modalOpen || typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [modalOpen]);
+
   if (isInstalled) {
     return null;
   }
@@ -115,14 +143,12 @@ export function PwaInstallButton({
   const handleInstallClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
 
-    // 1. Obtener el evento nativo de instalación capturado
     let promptEvent =
       deferredPrompt ||
       (typeof window !== 'undefined'
         ? (window as unknown as { __pwaPrompt?: BeforeInstallPromptEvent }).__pwaPrompt
         : null);
 
-    // Si aún no está capturado en memoria, esperar una fracción de segundo por el evento
     if (!promptEvent && typeof window !== 'undefined') {
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, 300);
@@ -151,6 +177,12 @@ export function PwaInstallButton({
             (window as unknown as { __pwaPrompt?: BeforeInstallPromptEvent | null }).__pwaPrompt = null;
           }
           setIsInstalled(true);
+          trackEvent({
+            eventName: 'pwa_install',
+            audience: 'b2c',
+            storeId,
+            oncePerSessionKey: 'pwa_install',
+          });
         }
         return;
       } catch (err) {
@@ -158,8 +190,6 @@ export function PwaInstallButton({
       }
     }
 
-    // 2. Si el navegador no disparó beforeinstallprompt (ej. iOS Safari, navegador in-app WhatsApp/Instagram, o Chrome ya instalado/sin prompt):
-    // Mostramos la guía interactiva de instalación
     setModalOpen(true);
   };
 
@@ -169,6 +199,13 @@ export function PwaInstallButton({
       : variant === 'badge'
       ? 'inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-3 py-1 text-[12px] font-semibold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 transition active:scale-95'
       : 'inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-neutral-950 shadow-sm transition-all hover:bg-emerald-400 active:scale-95';
+
+  const modalTitle = isStoreMenuContext
+    ? 'Instalar Menú en tu Celular'
+    : 'Instalar Carta App en tu Celular';
+  const modalDesc = isStoreMenuContext
+    ? 'Accedé a esta carta al instante como una App, sin descargas pesadas'
+    : 'Explorá el mapa, promos y cartas al instante desde tu pantalla principal';
 
   const modalContent = modalOpen && mounted ? (
     <div
@@ -181,7 +218,6 @@ export function PwaInstallButton({
         className="relative w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-white/10 bg-neutral-900 p-6 text-white shadow-2xl animate-slide-up"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Botón cerrar */}
         <button
           type="button"
           onClick={() => setModalOpen(false)}
@@ -191,29 +227,23 @@ export function PwaInstallButton({
           <X className="h-4 w-4" />
         </button>
 
-        {/* Encabezado */}
         <div className="flex items-center gap-3">
           <div className="grid h-12 w-12 place-items-center rounded-2xl bg-emerald-500/20 text-emerald-400 ring-1 ring-emerald-500/30">
             <Smartphone className="h-6 w-6" />
           </div>
-          <div className="min-w-0 flex-1">
-            <h3 className="text-[17px] font-bold tracking-tight text-white">
-              Instalar Menú en tu Celular
-            </h3>
-            <p className="text-[12.5px] text-neutral-400">
-              Accedé al menú al instante como una App, sin descargas pesadas
-            </p>
+          <div className="min-w-0 flex-1 pr-6">
+            <h3 className="text-[17px] font-bold tracking-tight text-white">{modalTitle}</h3>
+            <p className="text-[12.5px] text-neutral-400">{modalDesc}</p>
           </div>
         </div>
 
-        {/* Alerta de Navegador In-App (WhatsApp / Instagram / etc.) */}
         {platform.isInApp && (
           <div className="mt-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-[13px] text-amber-200">
             <p className="font-semibold flex items-center gap-1.5 text-amber-300">
               <Compass className="h-4 w-4 shrink-0" /> Abrir en tu navegador principal
             </p>
             <p className="mt-1 text-[12px] leading-relaxed text-amber-200/90">
-              Estás viendo el menú dentro de WhatsApp o Instagram. Tocá los tres puntos{' '}
+              Estás dentro de WhatsApp o Instagram. Tocá los tres puntos{' '}
               <strong className="text-white">(⋮)</strong> o el ícono de brújula y elegí{' '}
               <strong className="text-white">&ldquo;Abrir en Chrome&rdquo;</strong> o{' '}
               <strong className="text-white">&ldquo;Abrir en Safari&rdquo;</strong> para poder instalar la App.
@@ -221,10 +251,8 @@ export function PwaInstallButton({
           </div>
         )}
 
-        {/* Guía según plataforma */}
         <div className="mt-5 space-y-3">
           {platform.isIOS ? (
-            // Instrucciones para iPhone / iPad en Safari
             <div className="space-y-3 rounded-2xl bg-white/[0.04] p-4 border border-white/5">
               <p className="text-[12px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5" /> Pasos para iPhone / Safari:
@@ -237,7 +265,7 @@ export function PwaInstallButton({
                   <div>
                     Tocá el botón <strong>Compartir</strong> en la barra inferior de Safari:
                     <div className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-2 py-0.5 text-xs text-white">
-                      <Share2 className="h-3.5 w-3.5 text-blue-400" /> Ícono de compartir (cuadrito con flecha)
+                      <Share2 className="h-3.5 w-3.5 text-blue-400" /> Ícono de compartir
                     </div>
                   </div>
                 </li>
@@ -257,23 +285,44 @@ export function PwaInstallButton({
                     3
                   </span>
                   <p>
-                    Tocá <strong>&ldquo;Agregar&rdquo;</strong> arriba a la derecha. ¡Listo! Ya tenés el ícono en tu pantalla.
+                    Tocá <strong>&ldquo;Agregar&rdquo;</strong> arriba a la derecha y listo.
                   </p>
                 </li>
               </ol>
             </div>
           ) : (
-            <div className="rounded-2xl bg-white/[0.04] p-4 border border-white/5 text-center text-[13px] text-neutral-300">
-              <p>
-                Para instalar la app directamente, usá Google Chrome y tocá <strong className="text-white">Instalar</strong>.
+            <div className="space-y-2.5 rounded-2xl bg-white/[0.04] p-4 border border-white/5 text-[13px] text-neutral-200">
+              <p className="text-[12px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5" /> Pasos en Android / Chrome:
               </p>
+              <ol className="space-y-2 text-[12.5px] leading-relaxed text-neutral-300">
+                <li className="flex items-start gap-2.5">
+                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-500 text-neutral-950 font-bold text-[11px]">
+                    1
+                  </span>
+                  <span>
+                    Tocá el menú de opciones{' '}
+                    <span className="inline-flex items-center rounded bg-white/10 px-1.5 py-0.5 text-white font-semibold">
+                      <MoreVertical className="h-3 w-3" /> (⋮)
+                    </span>{' '}
+                    arriba a la derecha en tu navegador.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-500 text-neutral-950 font-bold text-[11px]">
+                    2
+                  </span>
+                  <span>
+                    Elegí <strong className="text-white">&ldquo;Instalar aplicación&rdquo;</strong> o{' '}
+                    <strong className="text-white">&ldquo;Agregar a pantalla principal&rdquo;</strong>.
+                  </span>
+                </li>
+              </ol>
             </div>
           )}
         </div>
 
-        {/* Botones de acción del Modal */}
         <div className="mt-6 flex flex-col gap-2.5">
-
           <button
             type="button"
             onClick={() => setModalOpen(false)}
@@ -298,7 +347,6 @@ export function PwaInstallButton({
         <span>{label}</span>
       </button>
 
-      {/* Renderizado mediante Portal en document.body para evitar que cualquier overflow-hidden lo recorte */}
       {modalContent && typeof document !== 'undefined'
         ? createPortal(modalContent, document.body)
         : null}

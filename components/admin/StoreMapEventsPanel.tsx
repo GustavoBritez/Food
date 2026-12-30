@@ -22,6 +22,7 @@ import {
 import { GhibliFoodIcon, GHIBLI_FOOD_CATALOG } from '@/components/map/GhibliFoodIcons';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
 import { DEMO_GASTRO_EVENTS } from '@/lib/demo';
+import { buildMapTileUrl, MAP_ATTRIBUTION_TEXT } from '@/lib/map/tiles';
 import type {
   GastroEvent,
   GastroMapMarker,
@@ -203,7 +204,7 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
       for (let ty = minY; ty <= maxY; ty++) {
         out.push({
           key: `${zoom}-${tx}-${ty}`,
-          url: `https://tile.openstreetmap.org/${zoom}/${wrappedX}/${ty}.png`,
+          url: buildMapTileUrl(zoom, wrappedX, ty),
           left: tx * TILE_SIZE - (centerWX - halfW),
           top: ty * TILE_SIZE - (centerWY - halfH),
         });
@@ -652,6 +653,9 @@ export function StoreMapEventsPanel({ store, isDemo = false }: Props) {
             {pinCoords
               ? `Punto elegido (${pinCoords.lat.toFixed(4)}, ${pinCoords.lng.toFixed(4)})`
               : 'Tocá en el mapa para marcar tu ubicación'}
+          </div>
+          <div className="pointer-events-none absolute bottom-1 right-2.5 z-20 text-[9px] text-[#3d2c24]/65">
+            {MAP_ATTRIBUTION_TEXT}
           </div>
         </div>
 

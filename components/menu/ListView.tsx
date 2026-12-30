@@ -58,8 +58,7 @@ export function ListView({ store, sections, actions, preview }: Props) {
     root.scrollTo({ top: el.offsetTop - offset, behavior: 'smooth' });
   }
 
-  const initial = store.name.trim().charAt(0).toUpperCase() || 'L';
-  const isDark = store.theme === 'light' ? false : (store.theme === 'dark' ? true : false);
+  const isDark = store.theme === 'light' ? false : store.theme === 'dark' ? true : false;
   const bgColor = store.bg_color || (isDark ? '#0a0a0a' : '#ffffff');
 
   return (
@@ -151,7 +150,12 @@ export function ListView({ store, sections, actions, preview }: Props) {
                   type="button"
                   onClick={() => setQuery('')}
                   aria-label="Borrar búsqueda"
-                  className="absolute right-2 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full bg-black/10 text-white"
+                  className={cn(
+                    'absolute right-2 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full transition',
+                    isDark
+                      ? 'bg-white/15 text-white hover:bg-white/25'
+                      : 'bg-black/10 text-neutral-700 hover:bg-black/20'
+                  )}
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -259,9 +263,14 @@ export function ListView({ store, sections, actions, preview }: Props) {
         </main>
       </div>
 
-      {/* Barra de Pedido Flotante */}
+      {/* Barra de Pedido Flotante (contenida en simulador cuando preview=true) */}
       {actions.count > 0 && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 pb-safe flex justify-center">
+        <div
+          className={cn(
+            'pointer-events-none inset-x-0 bottom-0 z-30 px-4 pb-safe flex justify-center',
+            preview ? 'absolute' : 'fixed'
+          )}
+        >
           <button
             type="button"
             onClick={actions.openCart}

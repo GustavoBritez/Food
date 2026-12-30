@@ -1,95 +1,39 @@
 import crypto from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { revalidatePath } from 'next/cache';
+import { getServerPricingSnapshot } from '@/lib/billing/mep';
 import {
-  BASE_PAID_INCLUDED_BRANCHES,
-  BASE_PAID_INCLUDED_STORES,
-} from '@/lib/billing/entitlements';
+  BASE_INCLUDED_BRANCHES,
+  BASE_INCLUDED_STORES,
+  BILLING_PLANS_META,
+  FREE_PLAN_CONFIG,
+  isValidPlanId,
+  PLAN_USD_PRICES,
+  type BillingPricingSnapshot,
+  type PlanId,
+} from '@/lib/billing/plans';
 
-export type PlanId = 'monthly' | 'yearly' | 'extra_branch';
-
-export const EXTRA_BRANCH_PRICE = 25000;
-export const BASE_INCLUDED_STORES = BASE_PAID_INCLUDED_STORES;
-export const BASE_INCLUDED_BRANCHES = BASE_PAID_INCLUDED_BRANCHES;
+export {
+  BASE_INCLUDED_BRANCHES,
+  BASE_INCLUDED_STORES,
+  BILLING_PLANS_META,
+  FREE_PLAN_CONFIG,
+  isValidPlanId,
+  PLAN_USD_PRICES,
+  type PlanId,
+};
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MP_API_BASE = 'https://api.mercadopago.com';
 const MP_TIMEOUT_MS = 10_000;
 const SIGNATURE_TOLERANCE_MS = 15 * 60 * 1000; // 15 minutos anti-replay
 
-export type PlanConfig = {
-  id: PlanId;
-  name: string;
-  tagline: string;
-  price: number;
-  formattedPrice: string;
-  currency: 'ARS';
-  interval: string;
-  savingsText?: string;
-  features: string[];
+/** Pisos mínimos en ARS únicamente como fallback para preferencias legadas previas a metadata.expected_ars */
+const LEGACY_ARS_FLOOR: Record<PlanId, number> = {
+  monthly: 45_000,
+  yearly: 450_000,
+  extra_branch: 20_000,
 };
-
-export const FREE_PLAN_CONFIG = {
-  name: 'Free',
-  tagline: '1 negocio gratis para siempre',
-  formattedPrice: '0',
-  interval: 'siempre',
-  features: [
-    '1 negocio activo sin límite de tiempo',
-    'Todas las plantillas de carta desbloqueadas',
-    'QR, PDF y pedidos a WhatsApp sin comisión',
-  ],
-};
-
-export const MERCADOPAGO_PLANS: Record<PlanId, PlanConfig> = {
-  monthly: {
-    id: 'monthly',
-    name: 'Mensual',
-    tagline: 'Hasta 3 negocios activos',
-    price: 50000,
-    formattedPrice: '50.000',
-    currency: 'ARS',
-    interval: '/ mes',
-    features: [
-      'Hasta 3 negocios (principal + 2 sucursales)',
-      'Todas las cartas y plantillas incluidas',
-      'Catálogo heredado y QR por sucursal',
-    ],
-  },
-  yearly: {
-    id: 'yearly',
-    name: 'Anual',
-    tagline: '2 meses gratis + Integraciones',
-    price: 500000,
-    formattedPrice: '500.000',
-    currency: 'ARS',
-    interval: '/ año',
-    savingsText: 'Ahorrás $100.000',
-    features: [
-      'Hasta 3 negocios activos todo el año',
-      'Equivale a $41.666 ARS / mes',
-      'Contacto directo con Desarrollo para integraciones a medida',
-    ],
-  },
-  extra_branch: {
-    id: 'extra_branch',
-    name: 'Negocio Adicional',
-    tagline: '+1 cupo de sucursal o punto de venta',
-    price: EXTRA_BRANCH_PRICE,
-    formattedPrice: '25.000',
-    currency: 'ARS',
-    interval: 'pago único',
-    features: [
-      '+1 negocio o food truck adicional',
-      'QR y WhatsApp independiente',
-      'Sincronización automática de menú',
-    ],
-  },
-};
-
-export function isValidPlanId(value: unknown): value is PlanId {
-  return value === 'monthly' || value === 'yearly' || value === 'extra_branch';
-}
 
 /**
  * Obtiene y limpia el Access Token de Mercado Pago evitando errores comunes de comillas o espacios en .env
@@ -118,13 +62,11 @@ export function resolveSafeSiteUrl(req?: Request): string {
     .map((v) => (v && v.includes('food-sand-alpha.vercel.app') ? 'https://www.cartaapp.com.ar' : v))
     .filter((v): v is string => Boolean(v));
 
-  // Preferir siempre una URL HTTPS no-localhost cuando exista
   const httpsProd = candidates.find(
     (u) => u.startsWith('https://') && !u.includes('localhost') && !u.includes('127.0.0.1')
   );
   if (httpsProd) return httpsProd;
 
-  // En despliegues HTTPS donde aún no definieron NEXT_PUBLIC_SITE_URL, validar origin de la request si es HTTPS válido
   if (req) {
     try {
       const reqUrl = new URL(req.url);
@@ -181,7 +123,6 @@ export function parseAndValidatePaymentReference(payment: Record<string, unknown
     refPlan = pl || '';
   }
 
-  // Anti-Tampering: si ambos vienen informados, deben coincidir exactamente
   if (metaStoreId && refStoreId && metaStoreId.toLowerCase() !== refStoreId.toLowerCase()) {
     console.warn('[MP Security] Discrepancia entre metadata.store_id y external_reference');
     return null;
@@ -212,6 +153,7 @@ export async function createPreference(params: {
   userEmail?: string;
   plan: PlanId;
   siteUrl: string;
+  pricingSnapshot?: BillingPricingSnapshot;
 }) {
   const token = getMercadoPagoAccessToken();
   if (!token) {
@@ -222,10 +164,16 @@ export async function createPreference(params: {
     throw new Error('Identificador de negocio inválido.');
   }
 
-  const planConfig = MERCADOPAGO_PLANS[params.plan];
-  if (!planConfig) {
+  const planMeta = BILLING_PLANS_META[params.plan];
+  if (!planMeta) {
     throw new Error('Plan seleccionado inválido.');
   }
+
+  const pricing = params.pricingSnapshot ?? (await getServerPricingSnapshot());
+  const quote = pricing.plans[params.plan];
+  const expectedArs = quote.ars;
+  const usdPrice = quote.usd;
+  const mepRate = pricing.mepRate;
 
   const isPublicHttps =
     params.siteUrl.startsWith('https://') &&
@@ -234,7 +182,8 @@ export async function createPreference(params: {
 
   const now = Date.now();
   const expiresFrom = new Date(now - 60_000).toISOString();
-  const expiresTo = new Date(now + 24 * 60 * 60 * 1000).toISOString(); // Expira en 24h para evitar pagos con precios viejos
+  // Expira en 24h para impedir que se abonen links semanas después con una cotización vieja del MEP
+  const expiresTo = new Date(now + 24 * 60 * 60 * 1000).toISOString();
 
   const externalReference = buildExternalReference(params.storeId, params.plan);
   const returnFlag = params.plan === 'extra_branch' ? 'extra_branch_success' : 'success';
@@ -243,12 +192,12 @@ export async function createPreference(params: {
     items: [
       {
         id: `cartaapp-${params.plan}`,
-        title: `Carta App · ${planConfig.name}`,
-        description: `${planConfig.name} (${planConfig.interval}) — ${params.storeName.slice(0, 60)}`,
+        title: `Carta App · ${planMeta.name} (USD ${usdPrice})`,
+        description: `${planMeta.name} (${planMeta.interval} · MEP $${pricing.formattedMepRate}) — ${params.storeName.slice(0, 60)}`,
         category_id: 'services',
         quantity: 1,
-        currency_id: planConfig.currency,
-        unit_price: planConfig.price,
+        currency_id: 'ARS',
+        unit_price: expectedArs,
       },
     ],
     payer: params.userEmail ? { email: params.userEmail } : undefined,
@@ -262,16 +211,20 @@ export async function createPreference(params: {
     expires: true,
     expiration_date_from: expiresFrom,
     expiration_date_to: expiresTo,
+    // CRÍTICO: Congelamos expected_ars, usd_price y mep_rate en metadata al momento del checkout
+    // para que el webhook valide contra este monto exacto aunque el MEP fluctúe durante el día.
     metadata: {
       store_id: params.storeId,
       store_slug: params.storeSlug,
       plan: params.plan,
+      usd_price: usdPrice,
+      mep_rate: mepRate,
+      expected_ars: expectedArs,
     },
   };
 
   if (isPublicHttps) {
     payload.auto_return = 'approved';
-    // source_news=webhooks evita notificaciones IPN legadas sin cabecera x-signature
     payload.notification_url = `${params.siteUrl}/api/mercadopago/webhook?source_news=webhooks`;
   }
 
@@ -292,19 +245,20 @@ export async function createPreference(params: {
     throw new Error(data?.message || data?.error || 'No se pudo iniciar el checkout con Mercado Pago.');
   }
 
-  // En modo sandbox (credenciales TEST-), usar sandbox_init_point si corresponde
   const isTestToken = token.startsWith('TEST-');
   const checkoutUrl = isTestToken && data.sandbox_init_point ? data.sandbox_init_point : data.init_point;
 
   return {
     id: String(data.id),
     init_point: String(checkoutUrl),
+    expected_ars: expectedArs,
+    usd_price: usdPrice,
+    mep_rate: mepRate,
   };
 }
 
 /**
  * Consulta un pago directamente en los servidores de Mercado Pago.
- * Devuelve null si el pago no existe (404, ej: simulador del panel de MP) en vez de explotar con 500.
  */
 export async function getPaymentDetails(paymentId: string | number): Promise<Record<string, unknown> | null> {
   const cleanId = String(paymentId).trim();
@@ -389,14 +343,12 @@ export async function searchLatestApprovedPaymentForStore(
 export function verifyMercadoPagoWebhookSignature(req: Request, urlDataId: string): boolean {
   const secret = (process.env.MP_WEBHOOK_SECRET || '').trim().replace(/^["']|["']$/g, '');
   if (!secret) {
-    // Si aún no definieron MP_WEBHOOK_SECRET, se valida contra la API oficial getPaymentDetails (fuente de verdad)
     return true;
   }
 
   const xSignature = req.headers.get('x-signature');
   const xRequestId = req.headers.get('x-request-id');
 
-  // Si llega una notificación IPN legada sin firma pero con secret activo, rechazamos (usamos ?source_news=webhooks)
   if (!xSignature || !xRequestId) return false;
 
   const parts: Record<string, string> = {};
@@ -411,7 +363,6 @@ export function verifyMercadoPagoWebhookSignature(req: Request, urlDataId: strin
 
   if (!parts.ts || !parts.v1) return false;
 
-  // Ventana anti-replay (soporta ts en segundos o milisegundos)
   const rawTs = Number(parts.ts);
   if (!Number.isFinite(rawTs) || rawTs <= 0) return false;
   const tsMs = rawTs < 1e12 ? rawTs * 1000 : rawTs;
@@ -420,7 +371,6 @@ export function verifyMercadoPagoWebhookSignature(req: Request, urlDataId: strin
     return false;
   }
 
-  // Según documentación oficial de MP: data.id en el manifest va en minúsculas si es alfanumérico
   const cleanId = urlDataId.trim().toLowerCase();
   const manifest = `id:${cleanId};request-id:${xRequestId};ts:${parts.ts};`;
   const expectedHmac = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
@@ -437,12 +387,16 @@ export function verifyMercadoPagoWebhookSignature(req: Request, urlDataId: strin
 /**
  * Valida reglas antifraude sobre el objeto de pago devuelto por Mercado Pago:
  * - Modo producción vs sandbox (rechaza pagos sandbox contra token productivo)
- * - Moneda ARS e importe exacto >= precio del plan
+ * - Moneda ARS
+ * - Compara transaction_amount contra `metadata.expected_ars` congelado al crear la preferencia
+ *   (NUNCA recalcula el Dólar MEP en vivo para no rechazar pagos legítimos ante fluctuación intradía).
  */
 export function validatePaymentFinancialIntegrity(
   payment: Record<string, unknown>,
   plan: PlanId
-): { valid: true; amount: number; currency: 'ARS' } | { valid: false; reason: string } {
+):
+  | { valid: true; amount: number; currency: 'ARS'; usdValue: number }
+  | { valid: false; reason: string } {
   const token = getMercadoPagoAccessToken();
   const isProdEnv = process.env.NODE_ENV === 'production' && process.env.MP_ALLOW_SANDBOX !== 'true';
   const isLiveToken = token.startsWith('APP_USR-');
@@ -451,26 +405,38 @@ export function validatePaymentFinancialIntegrity(
     return { valid: false, reason: 'Pago de prueba (sandbox) rechazado en entorno de producción.' };
   }
 
-  const expectedConfig = MERCADOPAGO_PLANS[plan];
   const currency = String(payment.currency_id || '');
   const amount = Number(payment.transaction_amount);
 
-  if (currency !== expectedConfig.currency) {
-    return { valid: false, reason: `Moneda inválida (${currency}). Se esperaba ${expectedConfig.currency}.` };
+  if (currency !== 'ARS') {
+    return { valid: false, reason: `Moneda inválida (${currency}). Se esperaba ARS.` };
   }
 
-  if (!Number.isFinite(amount) || amount < expectedConfig.price) {
+  const metadata = (payment.metadata as Record<string, unknown> | undefined) ?? {};
+  const frozenExpectedArs = Number(metadata.expected_ars);
+  const expectedArs =
+    Number.isFinite(frozenExpectedArs) && frozenExpectedArs > 0
+      ? frozenExpectedArs
+      : LEGACY_ARS_FLOOR[plan];
+
+  // Tolerancia de 1 ARS por redondeo decimal eventual de pasarela
+  if (!Number.isFinite(amount) || amount + 1 < expectedArs) {
     return {
       valid: false,
-      reason: `Monto abonado insuficiente (${amount} < ${expectedConfig.price}).`,
+      reason: `Monto abonado insuficiente (${amount} < ${expectedArs} ARS).`,
     };
   }
 
-  return { valid: true, amount, currency: 'ARS' };
+  const metaUsd = Number(metadata.usd_price);
+  const usdValue =
+    Number.isFinite(metaUsd) && metaUsd > 0 ? metaUsd : PLAN_USD_PRICES[plan];
+
+  return { valid: true, amount, currency: 'ARS', usdValue };
 }
 
 /**
  * Revalida la caché ISR del negocio principal, todas sus sucursales y el Menú Principal.
+ * IMPORTANTE: Solo invocar desde Route Handlers (POST/PATCH/DELETE), jamás durante el render de un Server Component.
  */
 export async function revalidateStoreAndBranches(admin: SupabaseClient, mainStoreId: string) {
   try {
@@ -492,7 +458,7 @@ export async function revalidateStoreAndBranches(admin: SupabaseClient, mainStor
 }
 
 /**
- * Aplica un pago aprobado usando la RPC atómica en PostgreSQL (con fallback seguro si aún no se migró la RPC).
+ * Aplica un pago aprobado usando la RPC atómica en PostgreSQL.
  */
 export async function applyApprovedPaymentAtomically(
   admin: SupabaseClient,
@@ -530,7 +496,6 @@ export async function applyApprovedPaymentAtomically(
     };
   }
 
-  // Fallback compatible si la base aún no ejecutó MIGRATION_FREEMIUM_V4.sql (solo si el error es función inexistente)
   if (rpcError && rpcError.code !== 'PGRST202' && !String(rpcError.message || '').includes('apply_approved_mp_payment')) {
     throw rpcError;
   }
@@ -612,7 +577,7 @@ export async function applyApprovedPaymentAtomically(
 }
 
 /**
- * Revoca un pago reembolsado o contracargado usando la RPC atómica en PostgreSQL (vuelve el 1er negocio a Freemium).
+ * Revoca un pago reembolsado o contracargado usando la RPC atómica en PostgreSQL.
  */
 export async function revokePaymentAtomically(
   admin: SupabaseClient,
@@ -663,15 +628,31 @@ export async function revokePaymentAtomically(
         .eq('id', params.storeId);
     }
   } else {
-    await admin
+    const daysToSubtract = params.plan === 'yearly' ? 365 : 30;
+    const { data: st } = await admin
       .from('stores')
-      .update({
-        subscription_status: 'active',
-        plan_type: 'free',
-        current_period_end: null,
-      })
+      .select('current_period_end')
       .eq('id', params.storeId)
-      .eq('mp_payment_id', params.paymentId);
+      .maybeSingle();
+
+    const endMs = st?.current_period_end ? new Date(st.current_period_end).getTime() : 0;
+    const reducedMs = endMs - daysToSubtract * 86_400_000;
+
+    if (Number.isFinite(reducedMs) && reducedMs > Date.now()) {
+      await admin
+        .from('stores')
+        .update({ current_period_end: new Date(reducedMs).toISOString() })
+        .eq('id', params.storeId);
+    } else {
+      await admin
+        .from('stores')
+        .update({
+          subscription_status: 'active',
+          plan_type: 'free',
+          current_period_end: null,
+        })
+        .eq('id', params.storeId);
+    }
   }
 
   await revalidateStoreAndBranches(admin, params.storeId);

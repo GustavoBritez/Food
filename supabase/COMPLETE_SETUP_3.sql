@@ -392,11 +392,17 @@ create policy "stores: edicion del dueño" on public.stores
   using (created_by = (select auth.uid()))
   with check (created_by = (select auth.uid()));
 
--- Eliminación solo del dueño (bloqueado para la tienda principal si ya usó trial; permitido libremente para sucursales)
+-- Eliminación solo del dueño (bloqueado para la tienda principal si tiene plan pago activo o usó trial; permitido libremente para sucursales)
 drop policy if exists "stores: baja del dueño" on public.stores;
 create policy "stores: baja del dueño" on public.stores
   for delete to authenticated
-  using (created_by = (select auth.uid()) and (trial_end is null or parent_store_id is not null));
+  using (
+    created_by = (select auth.uid())
+    and (
+      parent_store_id is not null
+      or (coalesce(plan_type, 'free') = 'free' and trial_end is null)
+    )
+  );
 
 -- CATEGORIES:
 -- Lectura pública
@@ -482,7 +488,7 @@ create policy "menus: el dueño borra su carpeta" on storage.objects
 
 insert into public.stores (
   id, name, slug, whatsapp, logo_url, cover_url, created_by, tagline, accent_color, layout,
-  subscription_status, current_period_end
+  subscription_status, plan_type, current_period_end
 )
 values (
   '00000000-0000-4000-8000-000000000001',
@@ -496,6 +502,7 @@ values (
   '#f97316',
   'feed',
   'active',
+  'monthly',
   now() + interval '1 year'
 )
 on conflict (id) do update
@@ -507,6 +514,7 @@ on conflict (id) do update
       accent_color = excluded.accent_color,
       layout = excluded.layout,
       subscription_status = excluded.subscription_status,
+      plan_type = excluded.plan_type,
       current_period_end = excluded.current_period_end;
 
 -- Sucursal 1 (Food Truck de Prueba) que hereda el catálogo del Bar de Prueba
@@ -763,7 +771,7 @@ alter table public.stores drop constraint if exists stores_slug_not_reserved;
 alter table public.stores add constraint stores_slug_not_reserved
   check (slug not in (
     'demo', 'demo-truck', 'admin', 'login', 'api', 'auth', 'p',
-    'menu-principal', 'explorar', 'promos', 'mapa', 'que-hacemos', 'gestionar'
+    'menu-principal', 'explorar', 'promos', 'mapa', 'que-hacemos', 'gestionar', 'marketing'
   ));
 
 create or replace function public.current_user_has_active_store()
@@ -797,7 +805,8 @@ as $$
         or (
           p.subscription_status = 'active'
           and p.plan_type in ('monthly', 'yearly')
-          and (p.current_period_end is null or p.current_period_end > now())
+          and p.current_period_end is not null
+          and p.current_period_end > now()
         )
       )
   );
@@ -897,7 +906,7 @@ begin
 
     select count(*) into current_count from public.stores where parent_store_id = NEW.parent_store_id;
     if current_count >= (2 + parent_extra) then
-      raise exception 'Límite de negocios alcanzado (% de % adicionales). Adquirí un cupo extra ($25.000 ARS) para continuar.', current_count, (2 + parent_extra);
+      raise exception 'Límite de negocios alcanzado (% de % adicionales). Adquirí un cupo extra desde Facturación para continuar.', current_count, (2 + parent_extra);
     end if;
   end if;
   return NEW;
@@ -914,7 +923,7 @@ grant select (
 
 create table if not exists public.billing_payments (
   payment_id          text primary key,
-  store_id            uuid not null references public.stores(id) on delete cascade,
+  store_id            uuid references public.stores(id) on delete set null,
   plan_type           text not null check (plan_type in ('monthly', 'yearly', 'extra_branch')),
   status              text not null check (status in ('approved', 'refunded', 'charged_back')),
   amount              numeric(12, 2) not null check (amount >= 0),
@@ -1031,6 +1040,8 @@ as $$
 declare
   v_store public.stores%rowtype;
   v_event_key text := 'mp-payment-' || p_payment_id || '-' || p_reason;
+  v_days int;
+  v_next_end timestamptz;
 begin
   select * into v_store from public.stores where id = p_store_id for update;
   if not found then
@@ -1053,12 +1064,17 @@ begin
        set extra_branches_purchased = greatest(0, coalesce(extra_branches_purchased, 0) - 1)
      where id = p_store_id;
   else
-    update public.stores
-       set subscription_status = 'active',
-           plan_type = 'free',
-           current_period_end = null
-     where id = p_store_id
-       and (mp_payment_id = p_payment_id or mp_payment_id is null);
+    v_days := case when p_plan = 'yearly' then 365 else 30 end;
+    if v_store.current_period_end is not null and (v_store.current_period_end - make_interval(days => v_days)) > now() then
+      v_next_end := v_store.current_period_end - make_interval(days => v_days);
+      update public.stores set current_period_end = v_next_end where id = p_store_id;
+    else
+      update public.stores
+         set subscription_status = 'active',
+             plan_type = 'free',
+             current_period_end = null
+       where id = p_store_id;
+    end if;
   end if;
 
   return jsonb_build_object('revoked', true, 'slug', v_store.slug);

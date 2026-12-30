@@ -2,23 +2,21 @@ import type { User } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
 
 /**
- * Cuentas Super-Administradoras oficiales por defecto + las configuradas en SUPER_ADMIN_EMAIL.
- * SEGURIDAD (Fail-Closed): Ninguna otra cuenta tiene acceso a "Gestionar", "Muro de Promos",
- * edición del "Mapa Gastronómico" ni "¿Qué hacemos?".
+ * Verificación RBAC de Super-Administradores (Fail-Closed).
+ * Autoriza exclusivamente mediante:
+ *  1) `user.app_metadata.role === 'super_admin'` o `user.app_metadata.is_super_admin === true` en Supabase Auth.
+ *  2) Variable de entorno exclusiva de servidor `SUPER_ADMIN_EMAIL` (separada por comas).
+ *
+ * SEGURIDAD: Prohibido usar variables `NEXT_PUBLIC_*` o emails personales hardcodeados en el código fuente.
  */
-const BUILTIN_SUPER_ADMIN_EMAILS = [
-  'gustavo.britez.alv@gmail.com',
-  'gustavo.britez.alv@gmail.com.ar',
-];
-
 function getConfiguredSuperAdminEmails(): Set<string> {
-  const raw = process.env.SUPER_ADMIN_EMAIL || process.env.NEXT_PUBLIC_SUPER_ADMIN_EMAIL || '';
+  const raw = process.env.SUPER_ADMIN_EMAIL || '';
   const fromEnv = raw
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter((e) => e.length > 3 && e.includes('@') && e !== 'tu-email-admin@gmail.com');
 
-  return new Set([...BUILTIN_SUPER_ADMIN_EMAILS, ...fromEnv]);
+  return new Set(fromEnv);
 }
 
 export function isSuperAdminUser(

@@ -1,22 +1,32 @@
 'use client';
 
 import { useEffect } from 'react';
+import { trackEvent } from '@/lib/marketing/track';
 
 type Props = {
   storeId: string;
+  neighborhood?: string | null;
   preview?: boolean;
 };
 
 /**
- * Registra la visita real del comensal en tiempo ocioso del navegador (requestIdleCallback)
- * para no competir jamás con el First Contentful Paint, la hidratación ni la carga de imágenes LCP.
+ * Registra la visita real del comensal y el paso `menu_view` del embudo B2C en tiempo ocioso
+ * (`requestIdleCallback`) para no competir jamás con el First Contentful Paint ni el LCP.
  */
-export function MenuVisitTracker({ storeId, preview = false }: Props) {
+export function MenuVisitTracker({ storeId, neighborhood = null, preview = false }: Props) {
   useEffect(() => {
     if (preview || !storeId || typeof window === 'undefined') return;
     if (storeId.startsWith('demo-')) return;
 
     const sendVisit = () => {
+      trackEvent({
+        eventName: 'menu_view',
+        audience: 'b2c',
+        storeId,
+        neighborhood,
+        oncePerSessionKey: `menu_view:${storeId}`,
+      });
+
       const sessionKey = `cartaapp:visited:${storeId}`;
       try {
         if (sessionStorage.getItem(sessionKey)) return;
@@ -60,7 +70,7 @@ export function MenuVisitTracker({ storeId, preview = false }: Props) {
 
     const timer = window.setTimeout(sendVisit, 1200);
     return () => window.clearTimeout(timer);
-  }, [storeId, preview]);
+  }, [storeId, neighborhood, preview]);
 
   return null;
 }

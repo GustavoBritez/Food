@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
-import { Check, Copy, Download, ExternalLink, QrCode } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink } from 'lucide-react';
 import { Sheet } from '@/components/ui/Sheet';
 import type { Store } from '@/lib/types';
 import { menuUrl } from '@/lib/utils';
@@ -15,7 +15,7 @@ type Props = {
 
 export function QrModal({ open, onClose, store }: Props) {
   const [copied, setCopied] = useState(false);
-  const canvasRef = useRef<HTMLDivElement>(null);
+  const printCanvasRef = useRef<HTMLDivElement>(null);
 
   const url = menuUrl(store.slug);
 
@@ -30,10 +30,9 @@ export function QrModal({ open, onClose, store }: Props) {
   }
 
   function handleDownload() {
-    const canvas = canvasRef.current?.querySelector('canvas');
-    if (!canvas) return;
+    const hiResQrCanvas = printCanvasRef.current?.querySelector('canvas');
+    if (!hiResQrCanvas) return;
 
-    // Generamos un canvas en alta resolución (1024x1024) para que la impresión quede perfecta
     const exportCanvas = document.createElement('canvas');
     const size = 1024;
     const padding = 96;
@@ -42,12 +41,11 @@ export function QrModal({ open, onClose, store }: Props) {
     const ctx = exportCanvas.getContext('2d');
     if (!ctx) return;
 
-    // Fondo blanco limpio
+    // Desactivar suavizado bilineal para bordes de módulos QR 100% nítidos en imprenta
+    ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, size, size);
-
-    // Dibujar el QR escalado
-    ctx.drawImage(canvas, padding, padding, size - padding * 2, size - padding * 2);
+    ctx.drawImage(hiResQrCanvas, padding, padding, size - padding * 2, size - padding * 2);
 
     try {
       const a = document.createElement('a');
@@ -55,7 +53,9 @@ export function QrModal({ open, onClose, store }: Props) {
       a.href = exportCanvas.toDataURL('image/png');
       a.click();
     } catch {
-      alert('No se pudo exportar el logo externo por restricciones CORS del servidor de la imagen. Quitá o volvé a subir el logo desde tu computadora.');
+      alert(
+        'No se pudo exportar el logo externo por restricciones CORS del servidor de la imagen. Quitá o volvé a subir el logo desde tu computadora.'
+      );
     }
   }
 
@@ -73,15 +73,16 @@ export function QrModal({ open, onClose, store }: Props) {
             className="icon-btn h-6 w-6 shrink-0 bg-white shadow-sm"
             title="Copiar link"
           >
-            {copied ? <Check className="h-3.5 w-3.5 text-whatsapp-dark" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? (
+              <Check className="h-3.5 w-3.5 text-whatsapp-dark" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
           </button>
         </div>
 
-        {/* Contenedor del QR */}
-        <div
-          ref={canvasRef}
-          className="my-6 grid place-items-center rounded-3xl border border-black/5 bg-white p-6 shadow-soft"
-        >
+        {/* Vista previa en pantalla */}
+        <div className="my-6 grid place-items-center rounded-3xl border border-black/5 bg-white p-6 shadow-soft">
           <QRCodeCanvas
             value={url}
             size={240}
@@ -97,11 +98,27 @@ export function QrModal({ open, onClose, store }: Props) {
           />
         </div>
 
+        {/* Canvas oculto nativo a 832x832 px para exportación 1:1 en alta definición */}
+        <div ref={printCanvasRef} className="sr-only" aria-hidden>
+          <QRCodeCanvas
+            value={url}
+            size={832}
+            level="H"
+            marginSize={2}
+            imageSettings={{
+              src: store.logo_url || '/icons/default-store-logo.png',
+              height: 164,
+              width: 164,
+              excavate: true,
+              crossOrigin: 'anonymous',
+            }}
+          />
+        </div>
+
         <p className="text-[12px] text-subtle">
           Diseñado para imprimir en folletos, caballetes o calcos de mesa.
         </p>
 
-        {/* Acciones */}
         <div className="mt-6 grid w-full gap-2.5">
           <button type="button" onClick={handleDownload} className="btn-primary h-12 w-full">
             <Download className="h-4 w-4" /> Descargar QR en alta resolución (PNG)

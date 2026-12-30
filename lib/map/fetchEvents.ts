@@ -44,7 +44,10 @@ export async function fetchEnrichedGastroEvents(options?: {
     .limit(100);
 
   if (!options?.includeInactive) {
-    eventsQuery = eventsQuery.eq('is_active', true);
+    const nowIso = new Date().toISOString();
+    eventsQuery = eventsQuery
+      .eq('is_active', true)
+      .or(`ends_at.is.null,ends_at.gt.${nowIso}`);
   }
 
   const { data: eventsData, error: eventsErr } = await eventsQuery;

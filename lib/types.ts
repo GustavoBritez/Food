@@ -56,7 +56,7 @@ export type Store = {
   /** Tokens de diseño tipográfico y visual para motor de plantillas */
   theme_config?: ThemeConfig;
   created_at?: string;
-  /** Campos de facturación Mercado Pago ($50.000 ARS/mes o $500.000 ARS/año, 1 mes gratis) */
+  /** Campos de facturación Mercado Pago (USD 50/mes o USD 500/año en ARS al Dólar MEP; 1er local Free) */
   mp_payment_id?: string | null;
   mp_preference_id?: string | null;
   mp_merchant_order_id?: string | null;
@@ -64,10 +64,16 @@ export type Store = {
   subscription_status?: SubscriptionStatus;
   trial_end?: string | null;
   current_period_end?: string | null;
+  last_paid_period_end?: string | null;
+  last_paid_plan?: PlanType | null;
   /** ID del local principal si esta tienda es una sucursal o food truck */
   parent_store_id?: string | null;
-  /** Cantidad de cupos extras comprados para sucursales o food trucks ($25.000 ARS c/u) */
+  /** Cantidad de cupos extras comprados para sucursales o food trucks (USD 25 c/u al Dólar MEP) */
   extra_branches_purchased?: number;
+  /** Atribución UTM de origen del negocio (inmutable tras creación) */
+  acquisition_campaign?: string | null;
+  acquisition_source?: string | null;
+  acquisition_medium?: string | null;
 };
 
 export type CategoryDisplayMode = 'standard' | 'promo_cards' | 'matrix_table' | 'highlighted_box';

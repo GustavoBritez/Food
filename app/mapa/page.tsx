@@ -3,16 +3,17 @@ import { unstable_cache } from 'next/cache';
 import { cookies } from 'next/headers';
 import { GastroMapClient } from '@/components/map/GastroMapClient';
 import { isSuperAdminUser } from '@/lib/auth/admin';
+import { isStorePubliclyActive } from '@/lib/billing/entitlements';
 import { CACHE_TAGS } from '@/lib/cache/tags';
 import { DEMO_GASTRO_EVENTS, DEMO_MAP_MARKERS } from '@/lib/demo';
 import { fetchEnrichedGastroEvents } from '@/lib/map/fetchEvents';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createPublicClient } from '@/lib/supabase/public';
 import { createClient } from '@/lib/supabase/server';
-import type { BusinessType, GastroEvent, GastroMapMarker } from '@/lib/types';
+import type { BusinessType, GastroEvent, GastroMapMarker, PublicStore } from '@/lib/types';
 
 export const metadata: Metadata = {
-  title: 'Paseo Gastronómico · Carta App',
+  title: 'Paseo Gastronómico',
   description:
     'Explorá el Paseo Gastronómico interactivo de Carta App: locales, food trucks y eventos gastronómicos en vivo.',
 };
@@ -40,25 +41,65 @@ const getCachedPublicGastroMap = unstable_cache(
       const linkedStoreIds = Array.from(
         new Set(rawMarkers.map((m) => m.store_id).filter((id): id is string => Boolean(id)))
       );
+
+      const activeStoreIds = new Set<string>();
       const typeMap = new Map<string, BusinessType>();
+
       if (linkedStoreIds.length > 0) {
         const { data: stRows } = await supabase
           .from('stores')
-          .select('id, business_type')
+          .select(
+            'id, business_type, parent_store_id, subscription_status, plan_type, current_period_end'
+          )
           .in('id', linkedStoreIds);
-        for (const s of (stRows ?? []) as Array<{ id: string; business_type?: BusinessType }>) {
-          if (s.business_type) typeMap.set(s.id, s.business_type);
+
+        const fetchedStores = (stRows ?? []) as PublicStore[];
+        const parentIds = Array.from(
+          new Set(
+            fetchedStores
+              .map((s) => s.parent_store_id)
+              .filter(
+                (pid): pid is string =>
+                  typeof pid === 'string' && pid.length > 0 && !linkedStoreIds.includes(pid)
+              )
+          )
+        );
+
+        const storeMap = new Map<string, PublicStore>();
+        fetchedStores.forEach((s) => storeMap.set(s.id, s));
+
+        if (parentIds.length > 0) {
+          const { data: parentRows } = await supabase
+            .from('stores')
+            .select('id, parent_store_id, subscription_status, plan_type, current_period_end')
+            .in('id', parentIds);
+          for (const p of (parentRows ?? []) as PublicStore[]) {
+            storeMap.set(p.id, p);
+          }
+        }
+
+        const nowMs = Date.now();
+        for (const s of fetchedStores) {
+          const parent = s.parent_store_id ? storeMap.get(s.parent_store_id) ?? null : null;
+          if (isStorePubliclyActive(s, parent, nowMs)) {
+            activeStoreIds.add(s.id);
+            if (s.business_type) typeMap.set(s.id, s.business_type);
+          }
         }
       }
-      markers = rawMarkers.map((m) => ({
-        ...m,
-        business_type: m.store_id ? typeMap.get(m.store_id) ?? 'local' : undefined,
-      }));
+
+      // Filtrar pines vinculados a sucursales o food trucks cuya suscripción haya vencido
+      markers = rawMarkers
+        .filter((m) => !m.store_id || activeStoreIds.has(m.store_id))
+        .map((m) => ({
+          ...m,
+          business_type: m.store_id ? typeMap.get(m.store_id) ?? 'local' : undefined,
+        }));
     }
 
     return { markers, events: activeEvents };
   },
-  ['gastro-map-v1'],
+  ['gastro-map-v2'],
   { revalidate: 45, tags: [CACHE_TAGS.GASTRO_MAP] }
 );
 
@@ -101,6 +142,7 @@ export default async function MapaGastronomicoPage() {
                   id: string;
                   name: string;
                   slug: string;
+                  whatsapp?: string;
                   business_type?: BusinessType;
                 }>,
               };
@@ -110,7 +152,7 @@ export default async function MapaGastronomicoPage() {
             const [myStoresRes, allStoresRes] = await Promise.all([
               supabase
                 .from('stores')
-                .select('id, name, slug, business_type')
+                .select('id, name, slug, whatsapp, business_type')
                 .eq('created_by', user.id)
                 .order('created_at', { ascending: true }),
               isAdmin
@@ -128,6 +170,7 @@ export default async function MapaGastronomicoPage() {
                 id: string;
                 name: string;
                 slug: string;
+                whatsapp?: string;
                 business_type?: BusinessType;
               }>,
               stores: (allStoresRes.data ?? []) as Array<{
@@ -144,6 +187,7 @@ export default async function MapaGastronomicoPage() {
                 id: string;
                 name: string;
                 slug: string;
+                whatsapp?: string;
                 business_type?: BusinessType;
               }>,
             };
@@ -156,6 +200,7 @@ export default async function MapaGastronomicoPage() {
             id: string;
             name: string;
             slug: string;
+            whatsapp?: string;
             business_type?: BusinessType;
           }>,
         }),

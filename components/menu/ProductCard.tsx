@@ -1,11 +1,11 @@
 'use client';
 
 import Image from 'next/image';
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { HandPlatter } from 'lucide-react';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
 import type { ButtonStyle, Product } from '@/lib/types';
-import { cn, formatPrice } from '@/lib/utils';
+import { cn, formatPrice, getEffectiveProductPrice } from '@/lib/utils';
 
 type Props = {
   product: Product;
@@ -32,6 +32,14 @@ export const ProductCard = memo(function ProductCard({
   buttonStyle = 'accent',
   isDark = false,
 }: Props) {
+  const variants = product.price_variants ?? [];
+  const hasVariants = variants.length > 0;
+  const [selectedVariantIdx, setSelectedVariantIdx] = useState(0);
+
+  const activeVariant = hasVariants
+    ? variants[Math.min(selectedVariantIdx, variants.length - 1)]
+    : undefined;
+
   return (
     <article className="flex h-full flex-col justify-between">
       <div className="flex items-start justify-between gap-3 min-w-0">
@@ -74,24 +82,31 @@ export const ProductCard = memo(function ProductCard({
               {product.description}
             </p>
           )}
-          {product.price_variants && product.price_variants.length > 0 ? (
+          {hasVariants ? (
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {product.price_variants.map((v) => (
-                <button
-                  key={v.label}
-                  type="button"
-                  onClick={() => onOrderAtTable(product, v)}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11.5px] font-bold tabular-nums transition active:scale-95',
-                    isDark
-                      ? 'border-white/15 bg-white/5 text-white hover:border-[var(--accent)]'
-                      : 'border-black/10 bg-canvas text-ink hover:border-[var(--accent)]'
-                  )}
-                >
-                  <span className="opacity-75 font-medium">{v.label}:</span>
-                  <span>{formatPrice(v.price)}</span>
-                </button>
-              ))}
+              {variants.map((v, idx) => {
+                const isSelected = idx === Math.min(selectedVariantIdx, variants.length - 1);
+                return (
+                  <button
+                    key={v.label}
+                    type="button"
+                    onClick={() => setSelectedVariantIdx(idx)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11.5px] font-bold tabular-nums transition active:scale-95',
+                      isSelected
+                        ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)] shadow-2xs'
+                        : isDark
+                        ? 'border-white/15 bg-white/5 text-white hover:border-[var(--accent)]'
+                        : 'border-black/10 bg-canvas text-ink hover:border-[var(--accent)]'
+                    )}
+                  >
+                    <span className={cn('font-medium', !isSelected && 'opacity-75')}>
+                      {v.label}:
+                    </span>
+                    <span>{formatPrice(v.price)}</span>
+                  </button>
+                );
+              })}
             </div>
           ) : (
             <p
@@ -100,7 +115,7 @@ export const ProductCard = memo(function ProductCard({
                 isDark ? 'text-white' : 'text-ink'
               )}
             >
-              {formatPrice(product.price)}
+              {formatPrice(getEffectiveProductPrice(product))}
             </p>
           )}
         </div>
@@ -131,7 +146,7 @@ export const ProductCard = memo(function ProductCard({
       >
         <button
           type="button"
-          onClick={() => onOrderAtTable(product)}
+          onClick={() => onOrderAtTable(product, activeVariant)}
           className={cn(
             'flex h-8.5 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-[12px] font-semibold transition shadow-sm',
             buttonStyle === 'accent'
@@ -145,7 +160,7 @@ export const ProductCard = memo(function ProductCard({
           title="Pedir en mesa"
         >
           <HandPlatter className="h-3.5 w-3.5 shrink-0" />
-          <span>+ En mesa</span>
+          <span>{activeVariant ? `+ ${activeVariant.label}` : '+ En mesa'}</span>
           {qty > 0 && (
             <span
               key={qty}
@@ -157,7 +172,7 @@ export const ProductCard = memo(function ProductCard({
         </button>
         <button
           type="button"
-          onClick={() => onOrderWhatsApp(product)}
+          onClick={() => onOrderWhatsApp(product, activeVariant)}
           className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-xl bg-[#25D366] text-white shadow-sm transition hover:scale-105 active:scale-95"
           title="Pedir por WhatsApp"
           aria-label="Pedir por WhatsApp"

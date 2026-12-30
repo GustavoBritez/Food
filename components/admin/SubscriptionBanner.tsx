@@ -19,8 +19,14 @@ import {
   getEffectivePlanTier,
   getStoreAllowance,
 } from '@/lib/billing/entitlements';
+import {
+  BILLING_PLANS_META,
+  buildPricingSnapshotFromMep,
+  DEFAULT_MEP_RATE,
+  type BillingPricingSnapshot,
+  type PlanId,
+} from '@/lib/billing/plans';
 import type { ExpiredSubscriptionNotice } from '@/lib/billing/syncExpiration';
-import { MERCADOPAGO_PLANS, type PlanId } from '@/lib/mercadopago';
 import { whatsappUrl } from '@/lib/order';
 import type { Store } from '@/lib/types';
 
@@ -28,31 +34,34 @@ type Props = {
   store: Store;
   branchesCount?: number;
   expiredNotice?: ExpiredSubscriptionNotice | null;
+  pricing?: BillingPricingSnapshot;
 };
 
 const DEV_WHATSAPP =
-  process.env.NEXT_PUBLIC_DEV_CONTACT_WHATSAPP || '5491128989237';
+  process.env.NEXT_PUBLIC_DEV_CONTACT_WHATSAPP || '5491100000000';
 const DEV_EMAIL =
-  process.env.NEXT_PUBLIC_DEV_CONTACT_EMAIL || 'desarrollo@cartaapp.com';
+  process.env.NEXT_PUBLIC_DEV_CONTACT_EMAIL || 'desarrollo@cartaapp.com.ar';
 
 export function SubscriptionBanner({
   store,
   branchesCount = 0,
   expiredNotice = null,
+  pricing: pricingProp,
 }: Props) {
+  const pricing = pricingProp ?? buildPricingSnapshotFromMep(DEFAULT_MEP_RATE);
+
   const [loadingPlan, setLoadingPlan] = useState<PlanId | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pendingNotice, setPendingNotice] = useState(false);
   const [checkingPayment, setCheckingPayment] = useState(false);
   const [showPlans, setShowPlans] = useState(false);
   const [showDevMenu, setShowDevMenu] = useState(false);
 
   const isDemo = store.id === 'demo-store';
-  // getEffectivePlanTier verifica estrictamente current_period_end > Date.now()
   const tier = isDemo ? 'yearly' : getEffectivePlanTier(store);
   const allowance = getStoreAllowance(store, branchesCount);
   const hasDevIntegrations = isDemo || canAccessCustomIntegrations(store);
 
-  // Detectar si también quedó una fecha vencida en memoria antes de sincronizar
   const rawEndMs = store.current_period_end ? new Date(store.current_period_end).getTime() : null;
   const isLocallyExpired =
     !isDemo &&
@@ -68,6 +77,7 @@ export function SubscriptionBanner({
       day: 'numeric',
       month: 'short',
       year: 'numeric',
+      timeZone: 'America/Argentina/Buenos_Aires',
     }).format(new Date(iso));
   })();
 
@@ -77,6 +87,12 @@ export function SubscriptionBanner({
     const billingParam = params.get('billing');
     const statusParam = params.get('status') || params.get('collection_status');
     const paymentId = params.get('payment_id') || params.get('collection_id');
+
+    if (billingParam === 'pending' && !paymentId && statusParam !== 'approved') {
+      setPendingNotice(true);
+      window.history.replaceState({}, '', '/admin');
+      return;
+    }
 
     const isReturnFromMp =
       billingParam === 'success' ||
@@ -100,7 +116,7 @@ export function SubscriptionBanner({
 
         if (cancelled) return;
 
-        if (data.updated || data.alreadyProcessed) {
+        if (res.ok && (data.updated || data.alreadyProcessed)) {
           const target =
             billingParam === 'extra_branch_success'
               ? '/admin?extra_confirmed=1'
@@ -109,15 +125,16 @@ export function SubscriptionBanner({
           return;
         }
 
-        if (attempt < 3) {
+        if (attempt < 3 && !data.stalePayment) {
           setTimeout(() => confirmWithRetry(attempt + 1), 2200);
           return;
         }
 
-        window.location.replace('/admin');
+        // Tras 3 intentos sin confirmación inmediata, avisamos claramente que está en proceso de acreditación
+        window.location.replace('/admin?billing=pending');
       } catch {
         if (!cancelled) {
-          setTimeout(() => window.location.replace('/admin'), 2000);
+          setTimeout(() => window.location.replace('/admin?billing=pending'), 2000);
         }
       }
     }
@@ -128,13 +145,13 @@ export function SubscriptionBanner({
     };
   }, [isDemo]);
 
-  // Solo mostrar fecha vigente si el plan pago realmente está activo y NO venció
   const periodEndFormatted =
     tier !== 'free' && store.current_period_end && rawEndMs && rawEndMs > Date.now()
       ? new Intl.DateTimeFormat('es-AR', {
           day: 'numeric',
           month: 'short',
           year: 'numeric',
+          timeZone: 'America/Argentina/Buenos_Aires',
         }).format(new Date(store.current_period_end))
       : null;
 
@@ -177,9 +194,29 @@ export function SubscriptionBanner({
     `Integración personalizada · ${store.name}`
   )}`;
 
+  const monthlyQuote = pricing.plans.monthly;
+  const yearlyQuote = pricing.plans.yearly;
+
   return (
     <div className="w-full min-w-0 space-y-2.5">
-      {/* Aviso claro cuando un plan pago caducó automáticamente por falta de renovación */}
+      {pendingNotice && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-500/30 bg-sky-500/[0.08] px-3.5 py-2.5 text-xs text-sky-950 animate-fade-in">
+          <span className="flex items-center gap-2 font-medium">
+            <Clock className="h-3.5 w-3.5 shrink-0 text-sky-700" />
+            <span>
+              <strong>Pago en proceso de acreditación:</strong> apenas Mercado Pago confirme la operación, tu plan se activará automáticamente.
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setPendingNotice(false)}
+            className="font-semibold text-sky-800"
+          >
+            Entendido
+          </button>
+        </div>
+      )}
+
       {expiredDateLabel && tier === 'free' && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/25 bg-amber-500/[0.08] px-3.5 py-2.5 text-xs text-amber-950 animate-fade-in">
           <span className="flex items-center gap-2 font-medium">
@@ -198,7 +235,6 @@ export function SubscriptionBanner({
         </div>
       )}
 
-      {/* Barra compacta de estado */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-black/[0.06] bg-white px-3.5 py-2.5 shadow-soft">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span
@@ -227,7 +263,7 @@ export function SubscriptionBanner({
             {isDemo
               ? 'Modo Demo'
               : tier === 'free'
-              ? 'Todas las cartas activas'
+              ? 'Sin límite de tiempo'
               : `Hasta ${allowance.maxTotalStores} negocios${
                   periodEndFormatted ? ` · Vence ${periodEndFormatted}` : ''
                 }`}
@@ -320,14 +356,19 @@ export function SubscriptionBanner({
                   <h3 className="text-base font-bold text-ink">Mensual</h3>
                   <span className="text-[11px] text-muted">Multi-negocio</span>
                 </div>
-                <div className="mt-2 flex items-baseline gap-1">
-                  <span className="text-2xl font-extrabold tracking-tight text-ink">
-                    ${MERCADOPAGO_PLANS.monthly.formattedPrice}
-                  </span>
-                  <span className="text-xs text-muted">ARS / mes</span>
+                <div className="mt-2">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-2xl font-extrabold tracking-tight text-ink">
+                      USD {monthlyQuote.usd}
+                    </span>
+                    <span className="text-xs text-muted">/ mes</span>
+                  </div>
+                  <p className="mt-0.5 text-[11.5px] font-medium text-muted">
+                    ~${monthlyQuote.formattedArs} ARS · Dólar MEP (${pricing.formattedMepRate})
+                  </p>
                 </div>
                 <ul className="mt-3 space-y-1.5 text-xs text-muted">
-                  {MERCADOPAGO_PLANS.monthly.features.map((f) => (
+                  {BILLING_PLANS_META.monthly.features.map((f) => (
                     <li key={f} className="flex items-center gap-2">
                       <Check className="h-3.5 w-3.5 shrink-0 text-ink" />
                       <span>{f}</span>
@@ -345,7 +386,7 @@ export function SubscriptionBanner({
                 {loadingPlan === 'monthly' ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  'Elegir Mensual'
+                  `Elegir Mensual ($${monthlyQuote.formattedArs} ARS)`
                 )}
               </button>
             </div>
@@ -359,14 +400,19 @@ export function SubscriptionBanner({
                   2 meses gratis
                 </span>
               </div>
-              <div className="mt-2 flex items-baseline gap-1">
-                <span className="text-2xl font-extrabold tracking-tight text-ink">
-                  ${MERCADOPAGO_PLANS.yearly.formattedPrice}
-                </span>
-                <span className="text-xs text-muted">ARS / año</span>
+              <div className="mt-2">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-2xl font-extrabold tracking-tight text-ink">
+                    USD {yearlyQuote.usd}
+                  </span>
+                  <span className="text-xs text-muted">/ año</span>
+                </div>
+                <p className="mt-0.5 text-[11.5px] font-medium text-muted">
+                  ~${yearlyQuote.formattedArs} ARS · Dólar MEP (${pricing.formattedMepRate})
+                </p>
               </div>
               <ul className="mt-3 space-y-1.5 text-xs text-muted">
-                {MERCADOPAGO_PLANS.yearly.features.map((f) => (
+                {BILLING_PLANS_META.yearly.features.map((f) => (
                   <li key={f} className="flex items-start gap-2">
                     <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 mt-0.5" />
                     <span className={f.includes('Desarrollo') ? 'font-semibold text-ink' : ''}>
@@ -386,7 +432,7 @@ export function SubscriptionBanner({
               {loadingPlan === 'yearly' ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                'Elegir Anual'
+                `Elegir Anual ($${yearlyQuote.formattedArs} ARS)`
               )}
             </button>
           </div>

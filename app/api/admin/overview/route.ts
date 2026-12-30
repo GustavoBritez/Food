@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { requireSuperAdmin } from '@/lib/auth/admin';
 import { getEffectivePlanTier, isStorePubliclyActive } from '@/lib/billing/entitlements';
 import { bulkExpireOverdueSubscriptions } from '@/lib/billing/syncExpiration';
+import { invalidateExploreCache, invalidateGastroMapCache } from '@/lib/cache/tags';
+import { revalidateStoreAndBranches } from '@/lib/mercadopago';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Store } from '@/lib/types';
 
@@ -52,6 +54,7 @@ type SqlSummaryBlock = {
 type SqlTrafficSummaryResponse = {
   global?: SqlSummaryBlock;
   byStore?: Record<string, SqlSummaryBlock>;
+  byOwnerUniques?: Record<string, number>;
 };
 
 function createEmptyMetrics(): StoreTrafficMetrics {
@@ -93,6 +96,26 @@ function hydrateMetrics(raw?: SqlSummaryBlock | null): StoreTrafficMetrics {
   return base;
 }
 
+async function listAllAuthUsers(admin: ReturnType<typeof createAdminClient>) {
+  const allUsers: Array<{
+    id: string;
+    email?: string | null;
+    created_at?: string | null;
+    last_sign_in_at?: string | null;
+  }> = [];
+
+  for (let page = 1; page <= 10; page++) {
+    const res = await admin.auth.admin
+      .listUsers({ page, perPage: 1000 })
+      .catch(() => ({ data: { users: [] } }));
+    const batch = res?.data?.users ?? [];
+    allUsers.push(...batch);
+    if (batch.length < 1000) break;
+  }
+
+  return allUsers;
+}
+
 export async function GET(req: Request) {
   try {
     const auth = await requireSuperAdmin();
@@ -107,10 +130,19 @@ export async function GET(req: Request) {
 
     const admin = createAdminClient();
 
-    // Ejecutar expiración, listado de usuarios, listado de negocios y agregación SQL EN PARALELO (sin waterfall)
-    const [, usersRes, storesRes, trafficRpcRes] = await Promise.all([
-      bulkExpireOverdueSubscriptions(admin),
-      admin.auth.admin.listUsers({ page: 1, perPage: 1000 }).catch(() => ({ data: { users: [] } })),
+    // 1. Primero expirar vencidos y revalidar sus rutas ISR para evitar condición de carrera al leer `stores`
+    const { expiredCount, expiredMainStoreIds } = await bulkExpireOverdueSubscriptions(admin);
+    if (expiredCount > 0) {
+      await Promise.all(
+        expiredMainStoreIds.map((storeId) => revalidateStoreAndBranches(admin, storeId))
+      );
+      invalidateExploreCache();
+      invalidateGastroMapCache();
+    }
+
+    // 2. Consultar en paralelo usuarios paginados, tiendas actualizadas y agregación SQL de tráfico
+    const [authUsers, storesRes, trafficRpcRes] = await Promise.all([
+      listAllAuthUsers(admin),
       admin
         .from('stores')
         .select(
@@ -120,12 +152,12 @@ export async function GET(req: Request) {
       admin.rpc('get_admin_traffic_summary', { p_since: sinceIso }),
     ]);
 
-    const authUsers = usersRes?.data?.users ?? [];
     const stores = ((storesRes.data ?? []) as unknown) as Store[];
 
     const summary = (trafficRpcRes.error ? null : trafficRpcRes.data) as SqlTrafficSummaryResponse | null;
     const globalMetrics = hydrateMetrics(summary?.global);
     const byStoreRaw = summary?.byStore ?? {};
+    const byOwnerUniques = summary?.byOwnerUniques ?? {};
 
     const userMap = new Map(
       authUsers.map((u) => [
@@ -180,10 +212,11 @@ export async function GET(req: Request) {
       });
 
       const totalAccountVisits = businesses.reduce((acc, b) => acc + b.traffic.totalVisits, 0);
-      const totalAccountUniqueVisitors = businesses.reduce(
-        (acc, b) => acc + b.traffic.uniqueVisitors,
-        0
-      );
+      const exactOwnerUniques = byOwnerUniques[ownerId];
+      const totalAccountUniqueVisitors =
+        typeof exactOwnerUniques === 'number'
+          ? exactOwnerUniques
+          : businesses.reduce((acc, b) => acc + b.traffic.uniqueVisitors, 0);
 
       accounts.push({
         ownerId,

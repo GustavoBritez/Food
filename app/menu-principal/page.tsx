@@ -14,12 +14,13 @@ import {
   randomizePromosAntiSpam,
 } from '@/lib/explore/randomizeExplore';
 import { createPublicClient } from '@/lib/supabase/public';
-import type { DirectoryStore, Product, PromoPost, PublicStore } from '@/lib/types';
+import type { DirectoryStore, PriceVariant, Product, PromoPost, PublicStore } from '@/lib/types';
+import { getEffectiveProductPrice } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Menú Principal · Bares, Food Trucks y Promos · Carta App',
+  title: 'Explorar Bares, Food Trucks y Promos',
   description:
     'Explorá bares, cervecerías, restaurantes y food trucks por ubicación. Mirá sus cartas digitales, promociones vigentes y pedí directo sin comisiones.',
 };
@@ -28,10 +29,17 @@ type Props = {
   searchParams?: Record<string, string | string[] | undefined>;
 };
 
+type FeaturedProductRow = Pick<
+  Product,
+  'id' | 'store_id' | 'name' | 'price' | 'excluded_store_ids'
+> & {
+  price_variants?: PriceVariant[] | null;
+};
+
 /**
- * Snapshot cacheado en servidor (Data Cache, invalidado al instante vía CACHE_TAGS.EXPLORE
- * cuando cambia cualquier promo, tienda o plato). Permite responder en <15ms mientras
- * el orden aleatorio anti-spam sigue ejecutándose fresco en cada visita individual.
+ * Snapshot cacheado en servidor (Data Cache, invalidado al instante vía CACHE_TAGS.EXPLORE).
+ * Usa la RPC `get_featured_products_per_store` (`ROW_NUMBER() OVER PARTITION BY store_id`)
+ * para escalar a +1.000 bares sin que un `.limit(400)` global deje locales sin platos destacados.
  */
 const getCachedExploreSnapshot = unstable_cache(
   async (): Promise<{ posts: PromoPost[]; directoryStores: DirectoryStore[] }> => {
@@ -89,22 +97,27 @@ const getCachedExploreSnapshot = unstable_cache(
           new Set(activeStores.map((s) => s.parent_store_id || s.id))
         );
 
-        const { data: prodsData } = await supabase
-          .from('products')
-          .select('id, store_id, name, price, excluded_store_ids, order')
-          .in('store_id', queryStoreIds)
-          .eq('available', true)
-          .order('order', { ascending: true })
-          .limit(400);
+        let prodsRows: FeaturedProductRow[] = [];
+        const { data: rpcProds, error: rpcErr } = await supabase.rpc(
+          'get_featured_products_per_store',
+          { p_store_ids: queryStoreIds, p_limit_per_store: 6 }
+        );
 
-        const productsByStore = new Map<
-          string,
-          Array<Pick<Product, 'id' | 'store_id' | 'name' | 'price' | 'excluded_store_ids'>>
-        >();
+        if (!rpcErr && Array.isArray(rpcProds)) {
+          prodsRows = rpcProds as FeaturedProductRow[];
+        } else {
+          const { data: fallbackProds } = await supabase
+            .from('products')
+            .select('id, store_id, name, price, price_variants, excluded_store_ids, order')
+            .in('store_id', queryStoreIds)
+            .eq('available', true)
+            .order('order', { ascending: true })
+            .limit(800);
+          prodsRows = (fallbackProds ?? []) as FeaturedProductRow[];
+        }
 
-        for (const p of (prodsData ?? []) as Array<
-          Pick<Product, 'id' | 'store_id' | 'name' | 'price' | 'excluded_store_ids'>
-        >) {
+        const productsByStore = new Map<string, FeaturedProductRow[]>();
+        for (const p of prodsRows) {
           const bucket = productsByStore.get(p.store_id) ?? [];
           bucket.push(p);
           productsByStore.set(p.store_id, bucket);
@@ -124,7 +137,7 @@ const getCachedExploreSnapshot = unstable_cache(
               featured.push({
                 id: p.id,
                 name: p.name,
-                price: Number(p.price),
+                price: getEffectiveProductPrice(p),
               });
             }
           }
@@ -141,7 +154,7 @@ const getCachedExploreSnapshot = unstable_cache(
 
     return { posts, directoryStores };
   },
-  ['explore-snapshot-v1'],
+  ['explore-snapshot-v2'],
   { revalidate: 45, tags: [CACHE_TAGS.EXPLORE] }
 );
 
@@ -204,6 +217,7 @@ export default async function MenuPrincipalPage({ searchParams }: Props) {
       posts={randomizedPosts}
       stores={randomizedStores}
       fromSlug={fromSlug}
+      renderedAtMs={Date.now()}
     />
   );
 }

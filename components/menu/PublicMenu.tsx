@@ -1,15 +1,14 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useCallback, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { HandPlatter, Minus, Plus, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { Check, HandPlatter, Minus, Plus, Trash2 } from 'lucide-react';
 import { Sheet } from '@/components/ui/Sheet';
 import { MenuVisitTracker } from '@/components/analytics/MenuVisitTracker';
 import { WhatsAppIcon } from '@/components/WhatsAppIcon';
 import { MainMenuFloatingButton } from './MainMenuFloatingButton';
 import { useCart } from './useCart';
 
-// Code-splitting por estrategia de carta: cada comensal descarga únicamente el motor visual del local visitado
 const FeedView = dynamic(() => import('./FeedView').then((m) => m.FeedView));
 const ListView = dynamic(() => import('./ListView').then((m) => m.ListView));
 const EditorialView = dynamic(() => import('./EditorialView').then((m) => m.EditorialView));
@@ -17,6 +16,7 @@ const DishFiltersSheet = dynamic(
   () => import('./DishFiltersSheet').then((m) => m.DishFiltersSheet),
   { ssr: false }
 );
+import { trackEvent } from '@/lib/marketing/track';
 import {
   applyDishFiltersToSections,
   countActiveDishFilters,
@@ -25,7 +25,14 @@ import {
 } from '@/lib/menu/filterDishes';
 import type { Category, Product, PublicStore } from '@/lib/types';
 import { buildOrderMessage, orderCount, orderTotal, whatsappUrl, type OrderLine } from '@/lib/order';
-import { cn, DEFAULT_ACCENT, formatPrice, HEX_REGEX, readableTextColor } from '@/lib/utils';
+import {
+  cn,
+  DEFAULT_ACCENT,
+  formatPrice,
+  getEffectiveProductPrice,
+  HEX_REGEX,
+  readableTextColor,
+} from '@/lib/utils';
 
 export type MenuSection = { category: Category; products: Product[] };
 
@@ -49,6 +56,7 @@ export type MenuActions = {
   orderAtTable: (p: Product, variant?: { label: string; price: number }) => void;
   orderOneByWhatsApp: (p: Product, variant?: { label: string; price: number }) => void;
   openCart: () => void;
+  openWaiter: () => void;
   count: number;
   total: number;
 };
@@ -77,13 +85,18 @@ function openExternal(url: string) {
 
 export function PublicMenu({ store, categories, products, preview = false }: Props) {
   const { items, add, clear } = useCart(preview ? null : `cartaapp:cart:${store.slug}`);
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
 
   const [waiterOpen, setWaiterOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
+  const [addedToast, setAddedToast] = useState<string | null>(null);
   const [dishFilters, setDishFilters] = useState<DishFilterState>(INITIAL_DISH_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
+
+  useEffect(() => {
+    if (!addedToast) return;
+    const t = window.setTimeout(() => setAddedToast(null), 1800);
+    return () => window.clearTimeout(t);
+  }, [addedToast]);
 
   const activeFiltersCount = useMemo(
     () => countActiveDishFilters(dishFilters),
@@ -118,53 +131,95 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
           const [baseId, varLabel] = id.split('__var__');
           const p = byId.get(baseId);
           if (!p || !p.available) return [];
-          const v = (p.price_variants ?? []).find((v) => v.label === varLabel);
-          const price = v ? Number(v.price) : Number(p.price);
-          return [{ id, name: `${p.name} (${varLabel})`, price, qty }];
+          const v = (p.price_variants ?? []).find((item) => item.label === varLabel);
+          // Si el dueño eliminó o renombró esa variante, descartamos la línea vieja en lugar de cobrar $0
+          if (!v) return [];
+          return [{ id, name: `${p.name} (${varLabel})`, price: Number(v.price), qty }];
         }
         const p = byId.get(id);
-        return p && p.available ? [{ id, name: p.name, price: Number(p.price), qty }] : [];
+        return p && p.available
+          ? [{ id, name: p.name, price: getEffectiveProductPrice(p), qty }]
+          : [];
       }),
     [items, byId]
   );
   const total = orderTotal(lines);
   const count = orderCount(lines);
 
-  // FLUJO 1 · en el local: se acumula y se muestra al mozo (con soporte de variantes)
+  // FLUJO 1 · en el local: acumula sin interrumpir con un modal bloqueante en cada clic
   const orderAtTable = useCallback(
     (p: Product, variant?: { label: string; price: number }) => {
-      const key = variant ? `${p.id}__var__${variant.label}` : p.id;
+      const resolvedVariant =
+        variant ||
+        (p.price_variants && p.price_variants.length > 0 ? p.price_variants[0] : undefined);
+      const key = resolvedVariant ? `${p.id}__var__${resolvedVariant.label}` : p.id;
       add(key);
-      setWaiterOpen(true);
+      setAddedToast(
+        resolvedVariant ? `+1 ${p.name} (${resolvedVariant.label})` : `+1 ${p.name}`
+      );
+      if (!preview) {
+        trackEvent({
+          eventName: 'table_order',
+          audience: 'b2c',
+          storeId: store.id,
+          neighborhood: store.location ?? null,
+          oncePerSessionKey: `table_order:${store.id}`,
+        });
+      }
     },
-    [add]
+    [add, preview, store.id, store.location]
   );
 
   // FLUJO 2 · fuera del local: un producto directo a WhatsApp (con soporte de variantes)
   const orderOneByWhatsApp = useCallback(
     (p: Product, variant?: { label: string; price: number }) => {
-      const name = variant ? `${p.name} (${variant.label})` : p.name;
-      const price = variant ? Number(variant.price) : Number(p.price);
+      const resolvedVariant =
+        variant ||
+        (p.price_variants && p.price_variants.length > 0 ? p.price_variants[0] : undefined);
+      const name = resolvedVariant ? `${p.name} (${resolvedVariant.label})` : p.name;
+      const price = resolvedVariant ? Number(resolvedVariant.price) : getEffectiveProductPrice(p);
+      if (!preview) {
+        trackEvent({
+          eventName: 'whatsapp_click',
+          audience: 'b2c',
+          storeId: store.id,
+          neighborhood: store.location ?? null,
+        });
+      }
       const msg = buildOrderMessage(store.name, [{ id: p.id, name, price, qty: 1 }]);
       openExternal(whatsappUrl(store.whatsapp, msg));
     },
-    [store.name, store.whatsapp]
+    [preview, store.id, store.location, store.name, store.whatsapp]
   );
 
   function sendCartByWhatsApp() {
     if (!lines.length) return;
+    if (!preview) {
+      trackEvent({
+        eventName: 'whatsapp_click',
+        audience: 'b2c',
+        storeId: store.id,
+        neighborhood: store.location ?? null,
+      });
+    }
     openExternal(whatsappUrl(store.whatsapp, buildOrderMessage(store.name, lines)));
   }
 
   const qtyOf = useCallback(
     (id: string, variantLabel?: string) => {
       if (variantLabel) return items[`${id}__var__${variantLabel}`] ?? 0;
-      return items[id] ?? 0;
+      let sum = items[id] ?? 0;
+      const prefix = `${id}__var__`;
+      for (const [k, v] of Object.entries(items)) {
+        if (k.startsWith(prefix)) sum += v;
+      }
+      return sum;
     },
     [items]
   );
 
   const openCart = useCallback(() => setCartOpen(true), []);
+  const openWaiter = useCallback(() => setWaiterOpen(true), []);
 
   const actions = useMemo<MenuActions>(
     () => ({
@@ -172,10 +227,11 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
       orderAtTable,
       orderOneByWhatsApp,
       openCart,
+      openWaiter,
       count,
       total,
     }),
-    [qtyOf, orderAtTable, orderOneByWhatsApp, openCart, count, total]
+    [qtyOf, orderAtTable, orderOneByWhatsApp, openCart, openWaiter, count, total]
   );
 
   const cssVars = {
@@ -184,7 +240,7 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
     '--menu-bg': bgColor,
     '--menu-text': textColor,
   } as CSSProperties;
-  // En preview (marco admin) el sheet queda contenido dentro del marco; en la web real se abre como modal/sheet
+
   const sheetProps = preview
     ? { contained: true, forceMobile: true }
     : { contained: false, forceMobile: false };
@@ -193,7 +249,7 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
     <div
       className={cn(
         'flex h-full min-h-dvh w-full justify-center overflow-hidden transition-colors duration-200',
-        isDark ? 'text-white' : 'text-neutral-900'
+        isDark ? 'text-white scheme-dark' : 'text-neutral-900'
       )}
       style={{
         ...cssVars,
@@ -206,7 +262,33 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
           preview ? 'max-w-[480px]' : ''
         )}
       >
-        <MenuVisitTracker storeId={store.id} preview={preview} />
+        <MenuVisitTracker
+          storeId={store.id}
+          neighborhood={store.location}
+          preview={preview}
+        />
+
+        {/* Feedback ágil no bloqueante al sumar platos a la mesa */}
+        {addedToast && (
+          <div
+            className={cn(
+              'z-50 flex justify-center px-4 animate-fade-in',
+              preview ? 'absolute inset-x-0 top-16' : 'fixed inset-x-0 top-20'
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => setWaiterOpen(true)}
+              className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-neutral-950/95 px-4 py-2 text-xs font-semibold text-white shadow-2xl backdrop-blur-md"
+            >
+              <Check className="h-3.5 w-3.5 text-emerald-400" />
+              <span className="max-w-[200px] truncate">{addedToast}</span>
+              <span className="rounded-full bg-[var(--accent)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--accent-fg)]">
+                Ver pedido ({count})
+              </span>
+            </button>
+          </div>
+        )}
 
         {sections.length === 0 && activeFiltersCount > 0 ? (
           <div className="flex min-h-dvh flex-col items-center justify-center gap-3 px-6 text-center">
@@ -226,10 +308,9 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
           })()
         )}
 
-        {/* Barra inferior flotante: Filtros de platos + Explorar (/menu-principal) */}
         <MainMenuFloatingButton
           storeSlug={store.slug}
-          hasCartItems={count > 0}
+          hasCartItems={count > 0 && store.layout !== 'feed'}
           preview={preview}
           activeFiltersCount={activeFiltersCount}
           onOpenFilters={() => setFiltersOpen(true)}
@@ -255,7 +336,7 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
                 {lines.map((l) => (
                   <li key={l.id} className="flex items-center gap-3 py-3">
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[15px] font-medium">{l.name}</p>
+                      <p className="truncate text-[15px] font-medium text-ink">{l.name}</p>
                       <p className="text-[13px] tabular-nums text-muted">{formatPrice(l.price * l.qty)}</p>
                     </div>
                     <div className="flex items-center gap-1 rounded-full bg-canvas p-1">
@@ -267,7 +348,7 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
                       >
                         {l.qty === 1 ? <Trash2 className="h-3.5 w-3.5" /> : <Minus className="h-3.5 w-3.5" />}
                       </button>
-                      <span className="w-6 text-center text-sm font-semibold tabular-nums">{l.qty}</span>
+                      <span className="w-6 text-center text-sm font-semibold tabular-nums text-ink">{l.qty}</span>
                       <button
                         type="button"
                         onClick={() => add(l.id, 1)}
@@ -280,7 +361,7 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
                   </li>
                 ))}
               </ul>
-              <div className="mt-2 flex items-baseline justify-between border-t border-black/[0.06] pt-4">
+              <div className="mt-2 flex items-baseline justify-between border-t border-black/[0.06] pt-4 text-ink">
                 <span className="text-[15px] text-muted">Total</span>
                 <span className="text-2xl font-semibold tabular-nums tracking-tight">{formatPrice(total)}</span>
               </div>
@@ -322,7 +403,7 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
 
         {/* Modal / Sheet Mostrar al mozo */}
         <Sheet open={waiterOpen} onClose={() => setWaiterOpen(false)} {...sheetProps}>
-          <div className="pt-2 text-center">
+          <div className="pt-2 text-center text-ink">
             <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-canvas">
               <HandPlatter className="h-6 w-6" />
             </span>
@@ -330,7 +411,7 @@ export function PublicMenu({ store, categories, products, preview = false }: Pro
             <p className="mt-1 text-[14px] text-muted">{store.name}</p>
           </div>
 
-          <ul className="mt-5 space-y-2 rounded-3xl bg-canvas p-5">
+          <ul className="mt-5 space-y-2 rounded-3xl bg-canvas p-5 text-ink">
             {lines.map((l) => (
               <li key={l.id} className="flex items-baseline justify-between gap-4">
                 <span className="text-[20px] sm:text-[22px] font-semibold leading-tight tracking-tight">

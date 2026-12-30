@@ -41,7 +41,7 @@ export async function POST() {
     }
 
     const admin = createAdminClient();
-    await admin
+    const { error: updateErr } = await admin
       .from('stores')
       .update({
         subscription_status: 'active',
@@ -49,6 +49,10 @@ export async function POST() {
         current_period_end: null,
       })
       .eq('id', store.id);
+
+    if (updateErr) {
+      throw updateErr;
+    }
 
     try {
       revalidatePath(`/p/${store.slug}`);

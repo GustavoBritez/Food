@@ -16,7 +16,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { DEMO_PUBLICATION_REQUESTS } from '@/lib/demo';
-import { removeImageByUrl, uploadImage } from '@/lib/storage';
+import { cleanupUnusedMediaClient, uploadImage } from '@/lib/storage';
 import { createClient } from '@/lib/supabase/client';
 import type {
   PublicationRequest,
@@ -166,10 +166,21 @@ export function StorePromoRequestPanel({
   function handleRemoveDraftPhoto(idx: number) {
     const targetUrl = imageUrls[idx];
     if (!isDemo && targetUrl) {
-      const supabase = createClient();
-      removeImageByUrl(supabase, targetUrl);
+      cleanupUnusedMediaClient([targetUrl]);
     }
     setImageUrls((prev) => prev.filter((_, i) => i !== idx));
+  }
+
+  function handleSelectTargetFeed(nextTarget: PublicationTargetFeed) {
+    setTargetFeed(nextTarget);
+    // Si pasa a Explorar (máximo 1 foto), recortar fotos extra y limpiarlas de Storage
+    if (nextTarget === 'explorar' && imageUrls.length > 1) {
+      const extras = imageUrls.slice(1);
+      if (!isDemo && extras.length > 0) {
+        cleanupUnusedMediaClient(extras);
+      }
+      setImageUrls((prev) => prev.slice(0, 1));
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -329,7 +340,7 @@ export function StorePromoRequestPanel({
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => setTargetFeed(opt.id)}
+                    onClick={() => handleSelectTargetFeed(opt.id)}
                     className={cn(
                       'flex items-start gap-2.5 rounded-2xl border p-3 text-left transition-all',
                       active

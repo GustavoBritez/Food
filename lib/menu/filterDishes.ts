@@ -1,4 +1,5 @@
 import type { Category, Product, ProductBadge } from '@/lib/types';
+import { getEffectiveProductPrice } from '@/lib/utils';
 
 export type PriceSortOption = 'default' | 'price_asc' | 'price_desc';
 
@@ -42,7 +43,8 @@ export function applyDishFiltersToSections(
   const available = products.filter((p) => p.available);
 
   const matching = available.filter((p) => {
-    if (filters.maxPrice !== null && Number(p.price) > filters.maxPrice) {
+    const effPrice = getEffectiveProductPrice(p);
+    if (filters.maxPrice !== null && effPrice > filters.maxPrice) {
       return false;
     }
     if (filters.badges.length > 0) {
@@ -56,10 +58,10 @@ export function applyDishFiltersToSections(
   const sortProducts = (list: Product[]) => {
     const copy = [...list];
     if (filters.priceSort === 'price_asc') {
-      return copy.sort((a, b) => Number(a.price) - Number(b.price));
+      return copy.sort((a, b) => getEffectiveProductPrice(a) - getEffectiveProductPrice(b));
     }
     if (filters.priceSort === 'price_desc') {
-      return copy.sort((a, b) => Number(b.price) - Number(a.price));
+      return copy.sort((a, b) => getEffectiveProductPrice(b) - getEffectiveProductPrice(a));
     }
     return copy.sort((a, b) => a.order - b.order);
   };

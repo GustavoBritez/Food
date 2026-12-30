@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { recordServerMarketingConversion } from '@/lib/marketing/serverTrack';
 import {
   applyApprovedPaymentAtomically,
   getPaymentDetails,
@@ -66,12 +67,19 @@ export async function POST(req: Request) {
       String(payment.date_approved || payment.date_created || 0)
     ).getTime();
 
+    // Si es un pago viejo (> 7 días), devolvemos 400 y alreadyProcessed: false para no simular éxito en pagos nuevos pendientes
     if (!Number.isFinite(approvedDateMs) || Date.now() - approvedDateMs > MAX_CONFIRM_PAYMENT_AGE_MS) {
-      return NextResponse.json({
-        updated: false,
-        alreadyProcessed: true,
-        error: 'Este pago ya fue acreditado anteriormente o superó la ventana de confirmación.',
-      });
+      return NextResponse.json(
+        {
+          updated: false,
+          alreadyProcessed: false,
+          stalePayment: true,
+          status: 'stale_payment',
+          error:
+            'No detectamos un pago nuevo aprobado recientemente. Si pagaste por transferencia, aguardá unos minutos.',
+        },
+        { status: 400 }
+      );
     }
 
     const integrity = validatePaymentFinancialIntegrity(payment, parsedRef.plan);
@@ -92,6 +100,15 @@ export async function POST(req: Request) {
       payerEmail,
       externalReference: parsedRef.externalReference,
     });
+
+    if (result.applied) {
+      await recordServerMarketingConversion(admin, {
+        eventName: 'subscription_paid',
+        storeId: store.id,
+        valueUsd: integrity.usdValue,
+        distinctSeed: paymentIdStr,
+      });
+    }
 
     return NextResponse.json({
       updated: Boolean(result.applied),
