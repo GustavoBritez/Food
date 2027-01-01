@@ -2,7 +2,6 @@ import Link from 'next/link';
 import {
   ArrowRight,
   Compass,
-  Flame,
   HandPlatter,
   MapPin,
   Sparkles,
@@ -49,11 +48,6 @@ export default function HomePage() {
       {/* Hero B2C: Descubrimiento Gastronómico sin Intermediarios */}
       <main className="flex flex-1 flex-col items-center justify-center px-5 py-10 sm:py-14">
         <div className="mx-auto w-full max-w-2xl text-center">
-          <div className="mb-4 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3.5 py-1 text-xs font-semibold text-emerald-800">
-            <Flame className="h-3.5 w-3.5 text-rose-500 fill-current" />
-            <span>Bares, cafeterías, food trucks y ferias en vivo</span>
-          </div>
-
           <h1 className="text-4xl font-extrabold tracking-tight text-ink sm:text-6xl leading-[1.06]">
             Descubrí dónde comer hoy
           </h1>
